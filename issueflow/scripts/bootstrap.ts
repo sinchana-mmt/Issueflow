@@ -27,7 +27,8 @@ async function main() {
   const name = process.env.ADMIN_NAME || "Superadmin";
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
-    console.log(`Account ${email} already exists`);
+    await prisma.user.update({ where: { id: existing.id }, data: { role: "SUPERADMIN", active: true } });
+    console.log(`Promoted ${email} to superadmin because no active superadmin existed`);
     return;
   }
   if (!password) {

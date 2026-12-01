@@ -1,5 +1,4 @@
 export type Person = { id: string; name: string };
-export type TagRef = { id: string; name: string; color: string };
 
 export type IssueCard = {
   id: string;
@@ -9,17 +8,15 @@ export type IssueCard = {
   description: string;
   status: string;
   priority: string;
-  type: string;
   dueDate: string | null;
+  closedAt: string | null;
   updatedAt: string;
   createdAt: string;
   archivedAt: string | null;
-  rank: number;
-  company: { id: string; key: string; name: string };
+  company: { id: string; key: string; name: string; compId: string };
+  assigneeId: string | null;
   assignee: Person | null;
+  reporterId: string | null;
   reporter: Person;
-  tags: TagRef[];
-  parent: { id: string; key: string; title: string } | null;
-  subtaskDone: number;
-  subtaskTotal: number;
+  escalatedTo: Person | null;
 };

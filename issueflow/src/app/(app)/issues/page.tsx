@@ -1,40 +1,149 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
-import { IssuesScreen } from "@/components/issues-screen";
+import { SelectedExport } from "@/components/selected-export";
+import { PriorityBadge, StatusBadge } from "@/components/ui";
+import { ISSUE_STATUSES, PRIORITIES, PRIORITY_LABEL, STATUS_LABEL } from "@/lib/constants";
 import { parseIssueQuery } from "@/lib/issue-query";
+import { can } from "@/lib/permissions";
 import { getActor } from "@/lib/session";
-import { companyContext, listTags } from "@/server/companies";
-import { listFilters } from "@/server/filters";
+import { companyContext } from "@/server/companies";
 import { listIssues } from "@/server/issues";
 import { listPeople } from "@/server/users";
 
-export const metadata = { title: "All issues" };
+export const metadata = { title: "Issues" };
 
 export default async function IssuesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const actor = await getActor();
   if (!actor) redirect("/login");
   const params = await searchParams;
-  const context = await companyContext(actor);
+  const context = await companyContext();
   const query = parseIssueQuery(params, { companyId: context.companyId || undefined });
-  const [result, people, tags, filters] = await Promise.all([
-    listIssues(actor, query),
-    listPeople(actor),
-    listTags(actor, context.companyId || undefined),
-    listFilters(actor),
-  ]);
+  const [result, people] = await Promise.all([listIssues(actor, query), listPeople()]);
+  const pages = Math.max(1, Math.ceil(result.total / result.pageSize));
   return (
-    <IssuesScreen
-      {...result}
-      basePath="/issues"
-      query={{ ...plain(params), companyId: query.companyId }}
-      people={people}
-      tags={tags}
-      filters={filters}
-    />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight">Issues</h2>
+          <p className="text-sm text-muted">Issue IDs look like ACME-0001: the company code plus the next number for that company.</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <p className="text-sm text-muted">{result.total} matching</p>
+          {can(actor, "export") ? (
+            <span className="flex flex-wrap items-center gap-3 text-xs">
+              <a className="text-accent-2" href={`/api/v1/exports/issues.csv?${exportQuery(params)}`}>CSV</a>
+              <a className="text-accent-2" href={`/api/v1/exports/issues.json?${exportQuery(params)}`}>JSON</a>
+              <a className="text-accent-2" href={`/api/v1/exports/issues.xlsx?${exportQuery(params)}`}>Excel</a>
+              <SelectedExport />
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <form className="grid gap-2 rounded-md border border-line bg-panel p-3 md:grid-cols-4" action="/issues">
+        <input name="q" defaultValue={query.q || ""} placeholder="Search id, title, company, people" className="h-10 rounded-md border border-line bg-canvas px-3 text-sm md:col-span-2" />
+        <select name="companyId" defaultValue={query.companyId || "all"} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
+          <option value="all">All companies</option>
+          {context.companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}
+        </select>
+        <select name="status" defaultValue={query.status[0] || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
+          <option value="">Any status</option>
+          {ISSUE_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
+        </select>
+        <select name="priority" defaultValue={query.priority[0] || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
+          <option value="">Any priority</option>
+          {PRIORITIES.map((priority) => <option key={priority} value={priority}>{PRIORITY_LABEL[priority]}</option>)}
+        </select>
+        <select name="assigneeId" defaultValue={query.mine ? actor.id : query.unassigned ? "unassigned" : query.assigneeId || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
+          <option value="">Any assignee</option>
+          <option value="unassigned">Unassigned</option>
+          {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+        </select>
+        <select name="reporterId" defaultValue={query.reporterId || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
+          <option value="">Any reporter</option>
+          {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+        </select>
+        <select name="escalatedToId" defaultValue={query.escalatedToId || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
+          <option value="">Any escalation</option>
+          {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+        </select>
+        <input name="createdFrom" type="date" defaultValue={query.createdFrom || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Created from" />
+        <input name="createdTo" type="date" defaultValue={query.createdTo || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Created to" />
+        <input name="closedFrom" type="date" defaultValue={query.closedFrom || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Closed from" />
+        <input name="closedTo" type="date" defaultValue={query.closedTo || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Closed to" />
+        <select name="sort" defaultValue={query.sort} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
+          <option value="updatedAt">Updated</option>
+          <option value="createdAt">Created</option>
+          <option value="priority">Priority</option>
+          <option value="dueDate">Due date</option>
+        </select>
+        <select name="archived" defaultValue={query.archived} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
+          <option value="active">Active</option>
+          <option value="archived">Archived</option>
+          <option value="all">All</option>
+        </select>
+        <button className="h-10 rounded-md bg-accent px-3 text-sm font-medium text-white" type="submit">Apply</button>
+      </form>
+      <div className="overflow-x-auto rounded-md border border-line">
+        <table className="w-full min-w-[760px] text-left text-sm">
+          <thead className="bg-panel text-xs uppercase text-faint">
+            <tr>
+              <th className="px-3 py-2"><span className="sr-only">Select</span></th>
+              <th className="px-3 py-2">Issue</th>
+              <th className="px-3 py-2">Company</th>
+              <th className="px-3 py-2">Status</th>
+              <th className="px-3 py-2">Priority</th>
+              <th className="px-3 py-2">Assignee</th>
+              <th className="px-3 py-2">Updated</th>
+            </tr>
+          </thead>
+          <tbody>
+            {result.issues.length === 0 ? (
+              <tr><td className="px-3 py-6 text-muted" colSpan={7}>No issues match these filters.</td></tr>
+            ) : null}
+            {result.issues.map((issue) => (
+              <tr key={issue.id} className="border-t border-line hover:bg-panel/70">
+                <td className="px-3 py-3"><input data-issue-select type="checkbox" value={issue.id} aria-label={`Select ${issue.key}`} /></td>
+                <td className="px-3 py-3">
+                  <Link href={`/issues/${issue.id}`} className="font-mono text-xs text-accent-2">{issue.key}</Link>
+                  <div className="truncate font-medium">{issue.title}</div>
+                </td>
+                <td className="px-3 py-3 text-muted">{issue.company.name}</td>
+                <td className="px-3 py-3"><StatusBadge status={issue.status} /></td>
+                <td className="px-3 py-3"><PriorityBadge priority={issue.priority} /></td>
+                <td className="px-3 py-3">{issue.assignee?.name || "Unassigned"}</td>
+                <td className="px-3 py-3 text-muted">{issue.updatedAt.slice(0, 10)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex items-center justify-between text-sm">
+        <span className="text-muted">Page {result.page} of {pages}</span>
+        <div className="flex gap-2">
+          {result.page > 1 ? <Link className="rounded-md border border-line px-3 py-1" href={pageHref(params, result.page - 1)}>Previous</Link> : null}
+          {result.page < pages ? <Link className="rounded-md border border-line px-3 py-1" href={pageHref(params, result.page + 1)}>Next</Link> : null}
+        </div>
+      </div>
+    </div>
   );
 }
 
-function plain(params: Record<string, string | string[] | undefined>) {
-  const query: Record<string, string | undefined> = {};
-  for (const [key, value] of Object.entries(params)) query[key] = Array.isArray(value) ? value[0] : value;
-  return query;
+function exportQuery(params: Record<string, string | string[] | undefined>) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value == null || key === "page") continue;
+    search.set(key, Array.isArray(value) ? value[0] : value);
+  }
+  if (!search.has("archived")) search.set("archived", "active");
+  return search.toString();
+}
+
+function pageHref(params: Record<string, string | string[] | undefined>, page: number) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (key === "page" || value == null) continue;
+    search.set(key, Array.isArray(value) ? value[0] : value);
+  }
+  search.set("page", String(page));
+  return `/issues?${search.toString()}`;
 }

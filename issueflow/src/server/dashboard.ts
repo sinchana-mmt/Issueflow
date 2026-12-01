@@ -1,50 +1,74 @@
-import { ISSUE_STATUSES } from "@/lib/constants";
+import { ISSUE_STATUSES, PRIORITIES } from "@/lib/constants";
+import { formatIssueKey } from "@/lib/keys";
 import type { Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import type { IssueListQuery } from "@/lib/issue-query";
-import { listIssues } from "@/server/issues";
-import { listNotifications } from "@/server/reminders";
+import { serializeCard } from "@/server/issues";
 
-const open = ISSUE_STATUSES.filter((status) => status !== "DONE");
-
-function query(partial: Partial<IssueListQuery>): IssueListQuery {
-  return {
-    status: [],
-    priority: [],
-    sort: "updatedAt",
-    dir: "desc",
-    page: 1,
-    pageSize: 6,
-    archived: "active",
-    mine: false,
-    ...partial,
-  };
-}
+const cardInclude = {
+  company: { select: { id: true, key: true, name: true, compId: true } },
+  assignee: { select: { id: true, name: true } },
+  reporter: { select: { id: true, name: true } },
+  escalatedTo: { select: { id: true, name: true } },
+} as const;
 
 export async function getDashboard(actor: Actor, companyId?: string) {
-  const scope = {
-    ...(companyId ? { companyId } : {}),
-    ...(actor.role === "SUPERADMIN" ? {} : { company: { members: { some: { userId: actor.id } } } }),
-  };
-  const activeWhere = { archivedAt: null, ...scope };
-  const scoped = query(companyId ? { companyId } : {});
-  const [active, mine, inProgress, blocked, done, upcoming, recent, assigned, notifications] = await Promise.all([
-    prisma.issue.count({ where: { ...activeWhere, status: { not: "DONE" } } }),
-    prisma.issue.count({ where: { ...activeWhere, assigneeId: actor.id, status: { not: "DONE" } } }),
-    prisma.issue.count({ where: { ...activeWhere, status: "IN_PROGRESS" } }),
-    prisma.issue.count({ where: { ...activeWhere, status: "BLOCKED" } }),
-    prisma.issue.count({ where: { ...activeWhere, status: "DONE" } }),
-    listIssues(actor, { ...scoped, due: "week", status: [...open], sort: "dueDate", dir: "asc" }),
-    listIssues(actor, scoped),
-    listIssues(actor, { ...scoped, mine: true, status: [...open] }),
-    listNotifications(actor),
+  const where = { archivedAt: null, ...(companyId ? { companyId } : {}) };
+  const openWhere = { ...where, status: { not: "CLOSED" as const } };
+  const [total, byStatus, byPriority, byCompany, recent, activity, workloadRows, unassignedCount, escalatedCount, assigned, unassigned, escalated] = await Promise.all([
+    prisma.issue.count({ where }),
+    prisma.issue.groupBy({ by: ["status"], where, _count: true }),
+    prisma.issue.groupBy({ by: ["priority"], where, _count: true }),
+    prisma.issue.groupBy({ by: ["companyId"], where, _count: true }),
+    prisma.issue.findMany({ where, include: cardInclude, orderBy: { updatedAt: "desc" }, take: 8 }),
+    prisma.activityLog.findMany({
+      where: companyId ? { issue: { companyId } } : {},
+      include: { issue: { select: { id: true, number: true, title: true, company: { select: { key: true } } } } },
+      orderBy: { createdAt: "desc" },
+      take: 8,
+    }),
+    prisma.issue.groupBy({ by: ["assigneeId"], where: { ...openWhere, assigneeId: { not: null } }, _count: true }),
+    prisma.issue.count({ where: { ...openWhere, assigneeId: null } }),
+    prisma.issue.count({ where: { ...openWhere, escalatedToId: { not: null } } }),
+    prisma.issue.findMany({ where: { ...openWhere, assigneeId: actor.id }, include: cardInclude, orderBy: { updatedAt: "desc" }, take: 8 }),
+    prisma.issue.findMany({ where: { ...openWhere, assigneeId: null }, include: cardInclude, orderBy: { createdAt: "desc" }, take: 8 }),
+    prisma.issue.findMany({ where: { ...openWhere, escalatedToId: { not: null } }, include: cardInclude, orderBy: { updatedAt: "desc" }, take: 8 }),
   ]);
+  const statusCounts = Object.fromEntries(ISSUE_STATUSES.map((status) => [status, 0]));
+  for (const row of byStatus) statusCounts[row.status] = row._count;
+  const priorityCounts = Object.fromEntries(PRIORITIES.map((priority) => [priority, 0]));
+  for (const row of byPriority) priorityCounts[row.priority] = row._count;
+  const companies = await prisma.company.findMany({ select: { id: true, name: true, key: true } });
+  const companyName = new Map(companies.map((company) => [company.id, company]));
+  const users = await prisma.user.findMany({ select: { id: true, name: true } });
+  const userName = new Map(users.map((user) => [user.id, user.name]));
   return {
-    counts: { active, mine, inProgress, blocked, done },
-    upcoming: upcoming.issues,
-    recent: recent.issues,
-    assigned: assigned.issues,
-    notifications: notifications.notifications.slice(0, 5),
-    unread: notifications.unread,
+    counts: {
+      total,
+      open: statusCounts.OPEN,
+      pending: statusCounts.PENDING,
+      inProgress: statusCounts.IN_PROGRESS,
+      closed: statusCounts.CLOSED,
+    },
+    status: ISSUE_STATUSES.map((status) => ({ status, count: statusCounts[status] })),
+    priority: PRIORITIES.map((priority) => ({ priority, count: priorityCounts[priority] })),
+    companies: byCompany
+      .map((row) => ({ id: row.companyId, name: companyName.get(row.companyId)?.name || "Company", key: companyName.get(row.companyId)?.key || "", count: row._count }))
+      .sort((a, b) => b.count - a.count),
+    recent: recent.map(serializeCard),
+    activity: activity.map((entry) => ({
+      id: entry.id,
+      action: entry.action,
+      actorName: entry.actorName,
+      createdAt: entry.createdAt.toISOString(),
+      issue: { id: entry.issue.id, key: formatIssueKey(entry.issue.company.key, entry.issue.number), title: entry.issue.title },
+    })),
+    workload: workloadRows
+      .map((row) => ({ id: row.assigneeId || "", name: userName.get(row.assigneeId || "") || "Employee", count: row._count }))
+      .sort((a, b) => b.count - a.count),
+    unassignedCount,
+    escalatedCount,
+    assigned: assigned.map(serializeCard),
+    unassigned: unassigned.map(serializeCard),
+    escalated: escalated.map(serializeCard),
   };
 }

@@ -1,39 +1,20 @@
 import { NextResponse } from "next/server";
 import { AppError } from "@/lib/errors";
-import type { IssueCard } from "@/lib/types";
 import { api, queryRecord, readJson } from "@/server/http";
-import { saveAttachment, readAttachment, deleteAttachment } from "@/server/attachments";
-import { addComment, deleteComment, updateComment } from "@/server/comments";
+import { deleteAttachment, readAttachment, saveAttachment } from "@/server/attachments";
+import { assignIssue, escalateIssue } from "@/server/assignments";
+import { addComment, deleteComment } from "@/server/comments";
+import { createCompany, deleteCompany, getCompany, listCompanies, updateCompany } from "@/server/companies";
 import { getDashboard } from "@/server/dashboard";
-import { addDependency, removeDependency } from "@/server/dependencies";
 import { createFilter, deleteFilter, listFilters } from "@/server/filters";
-import {
-  bulkUpdate,
-  createIssue,
-  deleteIssue,
-  duplicateIssue,
-  exportIssues,
-  getIssue,
-  issuesFromRequest,
-  listBoard,
-  updateIssue,
-} from "@/server/issues";
+import { createIssue, deleteIssue, getIssue, issuesFromRequest, updateIssue } from "@/server/issues";
 import { listNotifications, markRead } from "@/server/reminders";
-import {
-  addMember,
-  createCompany,
-  createTag,
-  deleteTag,
-  getCompany,
-  listCompanies,
-  listTags,
-  removeMember,
-  updateCompany,
-  updateTag,
-} from "@/server/companies";
+import { buildWorkbook, exportIssues } from "@/server/reports";
 import { settingsView, updateSettings } from "@/server/settings";
-import { changeOwnPassword, createUser, deleteUser, listPeople, listUsers, updateUser } from "@/server/users";
+import { createShareLink, revokeShareLink } from "@/server/share";
+import { changeOwnPassword, createUser, deleteUser, getEmployee, listPeople, listUsers, updateUser } from "@/server/users";
 import { prisma } from "@/lib/prisma";
+import { assertCan } from "@/server/access";
 import type { Actor } from "@/lib/permissions";
 
 type Route = {
@@ -43,41 +24,29 @@ type Route = {
 };
 
 const routes: Route[] = [
-  { method: "GET", pattern: "dashboard", handle: (actor) => getDashboard(actor) },
-  { method: "GET", pattern: "users", handle: (actor) => listUsers(actor) },
-  { method: "GET", pattern: "people", handle: (actor) => listPeople(actor) },
+  { method: "GET", pattern: "dashboard", handle: (actor, request) => getDashboard(actor, companyParam(request)) },
+  { method: "GET", pattern: "users", handle: () => listUsers() },
+  { method: "GET", pattern: "people", handle: () => listPeople() },
+  { method: "GET", pattern: "users/:id", handle: (_actor, _request, params) => getEmployee(params.id) },
   { method: "POST", pattern: "users", handle: (actor, request) => readJson(request).then((body) => createUser(actor, body)) },
   { method: "PATCH", pattern: "users/:id", handle: (actor, request, params) => readJson(request).then((body) => updateUser(actor, params.id, body)) },
   { method: "DELETE", pattern: "users/:id", handle: (actor, _request, params) => deleteUser(actor, params.id) },
   { method: "POST", pattern: "users/me/password", handle: (actor, request) => readJson(request).then((body) => changeOwnPassword(actor, body)) },
-  { method: "GET", pattern: "companies", handle: (actor) => listCompanies(actor) },
+  { method: "GET", pattern: "companies", handle: (_actor, request) => listCompanies(new URL(request.url).searchParams.get("q") || "") },
   { method: "POST", pattern: "companies", handle: (actor, request) => readJson(request).then((body) => createCompany(actor, body)) },
-  { method: "GET", pattern: "companies/:id", handle: (actor, _request, params) => getCompany(actor, params.id) },
+  { method: "GET", pattern: "companies/:id", handle: (_actor, _request, params) => getCompany(params.id) },
   { method: "PATCH", pattern: "companies/:id", handle: (actor, request, params) => readJson(request).then((body) => updateCompany(actor, params.id, body)) },
-  { method: "POST", pattern: "companies/:id/members", handle: (actor, request, params) => readJson(request).then((body) => addMember(actor, params.id, body)) },
-  { method: "DELETE", pattern: "companies/:id/members/:userId", handle: (actor, _request, params) => removeMember(actor, params.id, params.userId) },
-  { method: "GET", pattern: "companies/:id/tags", handle: (actor, _request, params) => listTags(actor, params.id) },
-  { method: "POST", pattern: "companies/:id/tags", handle: (actor, request, params) => readJson(request).then((body) => createTag(actor, params.id, body)) },
-  { method: "GET", pattern: "tags", handle: (actor) => listTags(actor) },
-  { method: "PATCH", pattern: "tags/:id", handle: (actor, request, params) => readJson(request).then((body) => updateTag(actor, params.id, body)) },
-  { method: "DELETE", pattern: "tags/:id", handle: (actor, _request, params) => deleteTag(actor, params.id) },
+  { method: "DELETE", pattern: "companies/:id", handle: (actor, _request, params) => deleteCompany(actor, params.id) },
+  { method: "POST", pattern: "companies/:id/share-links", handle: (actor, request, params) => readJson(request).then((body) => createShareLink(actor, params.id, body)) },
+  { method: "POST", pattern: "share-links/:id/revoke", handle: (actor, _request, params) => revokeShareLink(actor, params.id) },
   { method: "GET", pattern: "issues", handle: (actor, request) => issuesFromRequest(actor, queryRecord(request)) },
   { method: "POST", pattern: "issues", handle: (actor, request) => readJson(request).then((body) => createIssue(actor, body)) },
-  { method: "POST", pattern: "issues/bulk", handle: (actor, request) => readJson(request).then((body) => bulkUpdate(actor, body)) },
-  { method: "GET", pattern: "board", handle: (actor, request) => listBoard(actor, queryRecord(request)) },
-  { method: "GET", pattern: "issues/:id", handle: (actor, _request, params) => getIssue(actor, params.id) },
+  { method: "GET", pattern: "issues/:id", handle: (_actor, _request, params) => getIssue(params.id) },
   { method: "PATCH", pattern: "issues/:id", handle: (actor, request, params) => readJson(request).then((body) => updateIssue(actor, params.id, body)) },
   { method: "DELETE", pattern: "issues/:id", handle: (actor, _request, params) => deleteIssue(actor, params.id) },
-  { method: "POST", pattern: "issues/:id/duplicate", handle: (actor, _request, params) => duplicateIssue(actor, params.id) },
-  { method: "GET", pattern: "issues/:id/subtasks", handle: (actor, _request, params) => getIssue(actor, params.id).then((issue) => issue.children) },
-  { method: "POST", pattern: "issues/:id/subtasks", handle: async (actor, request, params) => {
-    const parent = await getIssue(actor, params.id);
-    const body = await readJson(request);
-    return createIssue(actor, { ...(body as object), companyId: parent.company.id, parentId: parent.id });
-  } },
-  { method: "GET", pattern: "issues/:id/comments", handle: (actor, _request, params) => getIssue(actor, params.id).then((issue) => issue.comments) },
+  { method: "POST", pattern: "issues/:id/assign", handle: (actor, request, params) => readJson(request).then((body) => assignIssue(actor, params.id, body)) },
+  { method: "POST", pattern: "issues/:id/escalate", handle: (actor, request, params) => readJson(request).then((body) => escalateIssue(actor, params.id, body)) },
   { method: "POST", pattern: "issues/:id/comments", handle: (actor, request, params) => readJson(request).then((body) => addComment(actor, params.id, body)) },
-  { method: "PATCH", pattern: "comments/:id", handle: (actor, request, params) => readJson(request).then((body) => updateComment(actor, params.id, body)) },
   { method: "DELETE", pattern: "comments/:id", handle: (actor, _request, params) => deleteComment(actor, params.id) },
   { method: "POST", pattern: "issues/:id/attachments", handle: async (actor, request, params) => {
     const form = await request.formData();
@@ -85,24 +54,12 @@ const routes: Route[] = [
     if (!(file instanceof File)) throw new AppError(400, "VALIDATION_ERROR", "Choose a file to upload");
     return saveAttachment(actor, params.id, file);
   } },
-  { method: "GET", pattern: "attachments/:id", handle: async (actor, _request, params) => {
-    const { file, bytes } = await readAttachment(actor, params.id);
-    const inline = file.mimeType.startsWith("image/") || file.mimeType === "application/pdf";
-    const filename = file.fileName.replace(/["\r\n]/g, "");
-    return new Response(Buffer.from(bytes), {
-      headers: {
-        "content-type": file.mimeType,
-        "content-disposition": `${inline ? "inline" : "attachment"}; filename="${filename}"`,
-        "x-content-type-options": "nosniff",
-        "cache-control": "private, no-store",
-      },
-    });
+  { method: "GET", pattern: "attachments/:id", handle: async (_actor, _request, params) => {
+    const { file, bytes } = await readAttachment(params.id);
+    return fileResponse(file.fileName, file.mimeType, bytes);
   } },
   { method: "DELETE", pattern: "attachments/:id", handle: (actor, _request, params) => deleteAttachment(actor, params.id) },
-  { method: "GET", pattern: "issues/:id/dependencies", handle: (actor, _request, params) => getIssue(actor, params.id).then((issue) => issue.dependencies) },
-  { method: "POST", pattern: "issues/:id/dependencies", handle: (actor, request, params) => readJson(request).then((body) => addDependency(actor, params.id, body)) },
-  { method: "DELETE", pattern: "dependencies/:id", handle: (actor, _request, params) => removeDependency(actor, params.id) },
-  { method: "GET", pattern: "issues/:id/activity", handle: (actor, _request, params) => getIssue(actor, params.id).then((issue) => issue.activity) },
+  { method: "GET", pattern: "issues/:id/activity", handle: (_actor, _request, params) => getIssue(params.id).then((issue) => issue.activity) },
   { method: "GET", pattern: "notifications", handle: (actor) => listNotifications(actor) },
   { method: "POST", pattern: "notifications/read", handle: (actor, request) => readJson(request).then((body) => markRead(actor, body as { id?: string; all?: boolean })) },
   { method: "GET", pattern: "filters", handle: (actor) => listFilters(actor) },
@@ -110,12 +67,16 @@ const routes: Route[] = [
   { method: "DELETE", pattern: "filters/:id", handle: (actor, _request, params) => deleteFilter(actor, params.id) },
   { method: "GET", pattern: "settings", handle: (actor) => settingsView(actor) },
   { method: "PATCH", pattern: "settings", handle: (actor, request) => readJson(request).then((body) => updateSettings(actor, body)) },
+  { method: "GET", pattern: "reports", handle: async (actor, request) => {
+    const { reportSummary } = await import("@/server/reports");
+    return reportSummary(actor, companyParam(request));
+  } },
   { method: "GET", pattern: "audit", handle: async (actor) => {
-    if (actor.role !== "SUPERADMIN") throw new AppError(403, "FORBIDDEN", "You do not have permission to do that");
+    assertCan(actor, "audit.read");
     const rows = await prisma.adminAudit.findMany({
       include: { actor: { select: { name: true } } },
       orderBy: { createdAt: "desc" },
-      take: 50,
+      take: 200,
     });
     return rows.map((row) => ({
       id: row.id,
@@ -124,25 +85,53 @@ const routes: Route[] = [
       targetId: row.targetId,
       metadata: row.metadata,
       createdAt: row.createdAt.toISOString(),
-      actor: row.actor.name,
+      actor: row.actorName || row.actor?.name || "Removed",
     }));
   } },
   { method: "GET", pattern: "exports/issues.csv", handle: async (actor, request) => csvResponse(await exportIssues(actor, queryRecord(request))) },
   { method: "GET", pattern: "exports/issues.json", handle: async (actor, request) => {
     const issues = await exportIssues(actor, queryRecord(request));
-    return new Response(JSON.stringify({ success: true, data: { issues }, message: "Operation completed successfully" }, null, 2), {
+    return new Response(JSON.stringify({ issues }, null, 2), {
       headers: {
         "content-type": "application/json; charset=utf-8",
         "content-disposition": "attachment; filename=\"issues.json\"",
       },
     });
   } },
+  { method: "GET", pattern: "exports/issues.xlsx", handle: async (actor, request) => {
+    const issues = await exportIssues(actor, queryRecord(request));
+    const bytes = await buildWorkbook(issues);
+    return new Response(bytes, {
+      headers: {
+        "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "content-disposition": "attachment; filename=\"issues.xlsx\"",
+      },
+    });
+  } },
 ];
 
-function csvResponse(issues: IssueCard[]) {
-  const header = ["Key", "Title", "Company", "Type", "Status", "Priority", "Assignee", "Reporter", "Due", "Tags", "Updated"];
+function companyParam(request: Request) {
+  const value = new URL(request.url).searchParams.get("companyId");
+  return value && value !== "all" ? value : undefined;
+}
+
+function fileResponse(fileName: string, mimeType: string, bytes: Buffer) {
+  const inline = mimeType.startsWith("image/") || mimeType === "application/pdf";
+  const filename = fileName.replace(/["\r\n]/g, "");
+  return new Response(Buffer.from(bytes), {
+    headers: {
+      "content-type": mimeType,
+      "content-disposition": `${inline ? "inline" : "attachment"}; filename="${filename}"`,
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store",
+    },
+  });
+}
+
+function csvResponse(issues: Awaited<ReturnType<typeof exportIssues>>) {
+  const header = ["Key", "Title", "Company", "Company code", "Comp ID", "Status", "Priority", "Assignee", "Reporter", "Escalated to", "Due", "Closed", "Created", "Updated"];
   const lines = issues.map((issue) =>
-    [issue.key, issue.title, issue.company.key, issue.type, issue.status, issue.priority, issue.assignee?.name || "", issue.reporter.name, issue.dueDate || "", issue.tags.map((tag) => tag.name).join("|"), issue.updatedAt]
+    [issue.key, issue.title, issue.company.name, issue.company.key, issue.company.compId, issue.status, issue.priority, issue.assignee?.name || "", issue.reporter.name, issue.escalatedTo?.name || "", issue.dueDate || "", issue.closedAt || "", issue.createdAt, issue.updatedAt]
       .map((value) => `"${String(value).replaceAll('"', '""')}"`)
       .join(","),
   );
@@ -171,12 +160,6 @@ function match(method: string, parts: string[]) {
   return null;
 }
 
-async function dispatch(request: Request, parts: string[]) {
-  const found = match(request.method, parts);
-  if (!found) return null;
-  return found.route.handle;
-}
-
 function handler(method: string) {
   return api(async (actor, request, params) => {
     const parts = (params.path || "").split("/").filter(Boolean);
@@ -190,5 +173,3 @@ export const GET = handler("GET");
 export const POST = handler("POST");
 export const PATCH = handler("PATCH");
 export const DELETE = handler("DELETE");
-
-void dispatch;

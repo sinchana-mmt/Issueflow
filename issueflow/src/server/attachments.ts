@@ -23,10 +23,43 @@ export function storedPath(storedName: string) {
 
 export async function saveAttachment(actor: Actor, issueId: string, file: File) {
   assertCan(actor, "attachment.upload");
-  const issue = await assertIssue(actor, issueId);
-  if (issue.archivedAt) {
-    throw new AppError(400, "VALIDATION_ERROR", "Archived issues do not accept files");
-  }
+  const issue = await assertIssue(issueId);
+  if (issue.archivedAt) throw new AppError(400, "VALIDATION_ERROR", "Archived issues do not accept files");
+  return storeFile(issue.id, file, { uploadedById: actor.id, uploadedByName: actor.name, actorId: actor.id, actorName: actor.name });
+}
+
+export async function readAttachment(attachmentId: string, issueCompanyId?: string) {
+  const file = await prisma.attachment.findUnique({ where: { id: attachmentId }, include: { issue: { select: { companyId: true } } } });
+  if (!file) throw notFound("Attachment not found");
+  if (issueCompanyId && file.issue.companyId !== issueCompanyId) throw notFound("Attachment not found");
+  const bytes = await fs.readFile(storedPath(file.storedName));
+  return { file, bytes };
+}
+
+export async function deleteAttachment(actor: Actor, attachmentId: string) {
+  const file = await prisma.attachment.findUnique({ where: { id: attachmentId } });
+  if (!file) throw notFound("Attachment not found");
+  await assertIssue(file.issueId);
+  if (file.uploadedById !== actor.id && !can(actor, "attachment.delete")) throw forbidden();
+  await prisma.$transaction(async (tx) => {
+    await tx.attachment.delete({ where: { id: file.id } });
+    await writeActivity(tx, {
+      issueId: file.issueId,
+      actorId: actor.id,
+      actorName: actor.name,
+      action: "ATTACHMENT_DELETED",
+      oldValue: file.fileName,
+    });
+  });
+  await fs.unlink(storedPath(file.storedName)).catch(() => undefined);
+  return { deleted: true };
+}
+
+export async function storeFile(
+  issueId: string,
+  file: File,
+  owner: { uploadedById?: string | null; uploadedByName: string; actorId?: string | null; actorName: string; shareLinkId?: string },
+) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const safe = assertSafeFile(file.name, file.type || "application/octet-stream", bytes);
   const storedName = `${crypto.randomUUID()}.${safe.extension}`;
@@ -36,17 +69,20 @@ export async function saveAttachment(actor: Actor, issueId: string, file: File) 
     await prisma.$transaction(async (tx) => {
       await tx.attachment.create({
         data: {
-          issueId: issue.id,
+          issueId,
           fileName: safe.fileName,
           storedName,
-          mimeType: file.type,
+          mimeType: file.type || "application/octet-stream",
           sizeBytes: bytes.byteLength,
-          uploadedById: actor.id,
+          uploadedById: owner.uploadedById || null,
+          uploadedByName: owner.uploadedByName,
+          shareLinkId: owner.shareLinkId,
         },
       });
       await writeActivity(tx, {
-        issueId: issue.id,
-        actorId: actor.id,
+        issueId,
+        actorId: owner.actorId,
+        actorName: owner.actorName,
         action: "ATTACHMENT_UPLOADED",
         newValue: safe.fileName,
       });
@@ -55,35 +91,6 @@ export async function saveAttachment(actor: Actor, issueId: string, file: File) 
     await fs.unlink(storedPath(storedName)).catch(() => undefined);
     throw error;
   }
-  return { saved: true, key: formatIssueKey(issue.company.key, issue.number) };
-}
-
-export async function readAttachment(actor: Actor, attachmentId: string) {
-  const file = await prisma.attachment.findUnique({ where: { id: attachmentId } });
-  if (!file) throw notFound("Attachment not found");
-  await assertIssue(actor, file.issueId);
-  const bytes = await fs.readFile(storedPath(file.storedName));
-  return { file, bytes };
-}
-
-export async function deleteAttachment(actor: Actor, attachmentId: string) {
-  const file = await prisma.attachment.findUnique({ where: { id: attachmentId } });
-  if (!file) throw notFound("Attachment not found");
-  await assertIssue(actor, file.issueId);
-  if (file.uploadedById !== actor.id && !can(actor, "issue.delete")) throw forbidden();
-  await prisma.$transaction(async (tx) => {
-    await tx.attachment.delete({ where: { id: file.id } });
-    await writeActivity(tx, {
-      issueId: file.issueId,
-      actorId: actor.id,
-      action: "ATTACHMENT_DELETED",
-      oldValue: file.fileName,
-    });
-  });
-  await fs.unlink(storedPath(file.storedName)).catch(() => undefined);
-  return { deleted: true };
-}
-
-export async function removeStoredFiles(storedNames: string[]) {
-  await Promise.all(storedNames.map((name) => fs.unlink(storedPath(name)).catch(() => undefined)));
+  const issue = await prisma.issue.findUnique({ where: { id: issueId }, include: { company: { select: { key: true } } } });
+  return { saved: true, key: issue ? formatIssueKey(issue.company.key, issue.number) : "" };
 }

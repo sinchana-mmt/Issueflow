@@ -1,260 +1,329 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
-import { z } from "zod";
-import { Button, Field, Input, Select } from "@/components/ui";
-import { DEFAULT_USER_PASSWORD, ROLES, ROLE_LABEL, TAG_COLORS, type Role } from "@/lib/constants";
-import { workEmail } from "@/lib/email";
+import { ISSUE_STATUSES, PRIORITIES, PRIORITY_LABEL, ROLE_LABEL, SHARE_PERMISSIONS, SHARE_LABEL, STATUS_LABEL, type Role } from "@/lib/constants";
+import { MarkdownField } from "@/components/markdown-editor";
+import { Button, Field, Input, Select, Textarea } from "@/components/ui";
 import { send } from "@/lib/ui";
 
-const companySchema = z.object({
-  name: z.string().trim().min(1),
-  key: z.string().trim().min(2),
-});
-
-export function CompanyCreator() {
+function useRefresh() {
   const router = useRouter();
   const [error, setError] = useState("");
-  const form = useForm({ resolver: zodResolver(companySchema), defaultValues: { name: "", key: "" } });
-  return (
-    <form className="grid gap-3 rounded-2xl border border-line bg-panel p-4 md:grid-cols-3" onSubmit={form.handleSubmit(async (values) => {
-      setError("");
-      try {
-        await send("/api/v1/companies", { method: "POST", body: JSON.stringify(values) });
-        form.reset({ name: "", key: "" });
-        router.refresh();
-      } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "Could not add the company");
-      }
-    })}>
-      <Field label="Company"><Input {...form.register("name")} placeholder="Mysore Minds" /></Field>
-      <Field label="Code"><Input {...form.register("key")} placeholder="MM" /></Field>
-      <div className="flex items-end"><Button type="submit">Add company</Button></div>
-      {error ? <p className="text-sm text-danger md:col-span-3">{error}</p> : null}
-    </form>
-  );
-}
-
-export function TagForm({ companyId }: { companyId: string }) {
-  const router = useRouter();
-  const [name, setName] = useState("");
-  const [color, setColor] = useState<(typeof TAG_COLORS)[number]>(TAG_COLORS[0]);
-  return (
-    <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
-      event.preventDefault();
-      await send(`/api/v1/companies/${companyId}/tags`, { method: "POST", body: JSON.stringify({ name, color }) });
-      setName("");
-      router.refresh();
-    }}>
-      <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Tag name" />
-      <Select value={color} onChange={(event) => setColor(event.target.value as typeof color)}>
-        {TAG_COLORS.map((item) => <option key={item} value={item}>{item}</option>)}
-      </Select>
-      <Button type="submit" variant="subtle">Add tag</Button>
-    </form>
-  );
-}
-
-export function TagRow({ tag }: { tag: { id: string; name: string; color: string } }) {
-  const router = useRouter();
-  const [name, setName] = useState(tag.name);
-  return (
-    <div className="flex items-center gap-2">
-      <span className="h-3 w-3 rounded-full" style={{ background: tag.color }} />
-      <Input value={name} onChange={(event) => setName(event.target.value)} />
-      <Button variant="ghost" onClick={async () => { await send(`/api/v1/tags/${tag.id}`, { method: "PATCH", body: JSON.stringify({ name }) }); router.refresh(); }}>Rename</Button>
-      <Button variant="danger" onClick={async () => { await send(`/api/v1/tags/${tag.id}`, { method: "DELETE" }); router.refresh(); }}>Delete</Button>
-    </div>
-  );
-}
-
-const userSchema = z.object({
-  name: z.string().min(1),
-  email: z.string().trim().refine((value) => workEmail(value) !== null, "Use a real company email address"),
-  role: z.enum(ROLES),
-});
-
-export function TeamCreator({ roles }: { roles: Role[] }) {
-  const router = useRouter();
-  const [error, setError] = useState("");
-  const form = useForm({ resolver: zodResolver(userSchema), defaultValues: { name: "", email: "", role: "USER" as Role } });
-  return (
-    <form className="grid gap-3 rounded-2xl border border-line bg-panel p-4 md:grid-cols-4" onSubmit={form.handleSubmit(async (values) => {
-      setError("");
-      try {
-        await send("/api/v1/users", { method: "POST", body: JSON.stringify({ ...values, password: DEFAULT_USER_PASSWORD }) });
-        form.reset({ name: "", email: "", role: "USER" });
-        router.refresh();
-      } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "Could not create the user");
-      }
-    })}>
-      <Field label="Name"><Input {...form.register("name")} /></Field>
-      <Field label="Email"><Input type="email" {...form.register("email")} /></Field>
-      <Field label="Role">
-        <Select {...form.register("role")}>{roles.map((role) => <option key={role} value={role}>{ROLE_LABEL[role]}</option>)}</Select>
-      </Field>
-      <div className="flex items-end"><Button type="submit">Add person</Button></div>
-      <p className="text-sm text-muted md:col-span-4">Their password is {DEFAULT_USER_PASSWORD}. They can change it in Settings.</p>
-      {error ? <p className="text-sm text-danger md:col-span-4">{error}</p> : null}
-    </form>
-  );
-}
-
-export function UserRow({
-  user,
-  companies,
-  canDelete,
-  canDelegate,
-}: {
-  user: { id: string; name: string; email: string; role: string; active: boolean; companies: { companyId: string; delegated: boolean }[] };
-  companies: { id: string; name: string }[];
-  canDelete: boolean;
-  canDelegate: boolean;
-}) {
-  const router = useRouter();
-  const [email, setEmail] = useState(user.email);
-  const [error, setError] = useState("");
-  async function run(task: () => Promise<unknown>) {
+  const [message, setMessage] = useState("");
+  async function run(work: () => Promise<void>) {
     setError("");
+    setMessage("");
     try {
-      await task();
+      await work();
       router.refresh();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not update this person");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Request failed");
     }
   }
+  return { error, message, setMessage, run };
+}
+
+export function CompanyForm() {
+  const { error, message, setMessage, run } = useRefresh();
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <Input className="h-9 max-w-56" type="email" value={email} onChange={(event) => setEmail(event.target.value)} onBlur={() => { if (email.trim().toLowerCase() !== user.email) void run(() => send(`/api/v1/users/${user.id}`, { method: "PATCH", body: JSON.stringify({ email }) })); }} />
-        <Select defaultValue={user.role} onChange={(event) => void run(() => send(`/api/v1/users/${user.id}`, { method: "PATCH", body: JSON.stringify({ role: event.target.value }) }))}>
-          {ROLES.map((role) => <option key={role} value={role}>{ROLE_LABEL[role]}</option>)}
-        </Select>
-        <Button variant={user.active ? "danger" : "subtle"} onClick={() => void run(() => send(`/api/v1/users/${user.id}`, { method: "PATCH", body: JSON.stringify({ active: !user.active }) }))}>
-          {user.active ? "Deactivate" : "Reactivate"}
-        </Button>
-        {canDelete ? <Button variant="danger" onClick={() => void run(async () => { if (!window.confirm(`Delete ${user.name}?`)) return; await send(`/api/v1/users/${user.id}`, { method: "DELETE" }); })}>Delete</Button> : null}
+    <form
+      className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = Object.fromEntries(new FormData(form).entries());
+        void run(async () => {
+          await send("/api/v1/companies", { method: "POST", body: JSON.stringify(data) });
+          form.reset();
+          setMessage("Company created.");
+        });
+      }}
+    >
+      <Field label="Comp ID"><Input name="compId" required placeholder="ACME-CORP" /></Field>
+      <Field label="Company code"><Input name="key" required placeholder="ACME" /></Field>
+      <Field label="Company name"><Input name="name" required /></Field>
+      <Field label="Contact"><Input name="contact" /></Field>
+      <div className="md:col-span-2"><Field label="Description"><Textarea name="description" /></Field></div>
+      {error ? <p className="text-sm text-danger md:col-span-2">{error}</p> : null}
+      {message ? <p className="text-sm text-ok md:col-span-2">{message}</p> : null}
+      <Button type="submit">Create company</Button>
+    </form>
+  );
+}
+
+export function CompanyEditor({ company }: { company: { id: string; compId: string; name: string; key: string; description: string; contact: string; archivedAt: string | null } }) {
+  const router = useRouter();
+  const { error, message, setMessage, run } = useRefresh();
+  return (
+    <form
+      className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+        void run(async () => {
+          await send(`/api/v1/companies/${company.id}`, { method: "PATCH", body: JSON.stringify(data) });
+          setMessage("Company saved.");
+        });
+      }}
+    >
+      <Field label="Comp ID"><Input name="compId" defaultValue={company.compId} required /></Field>
+      <Field label="Company code"><Input name="key" defaultValue={company.key} required /></Field>
+      <Field label="Company name"><Input name="name" defaultValue={company.name} required /></Field>
+      <Field label="Contact"><Input name="contact" defaultValue={company.contact} /></Field>
+      <div className="md:col-span-2"><Field label="Description"><Textarea name="description" defaultValue={company.description} /></Field></div>
+      {error ? <p className="text-sm text-danger md:col-span-2">{error}</p> : null}
+      {message ? <p className="text-sm text-ok md:col-span-2">{message}</p> : null}
+      <div className="flex gap-2">
+        <Button type="submit">Save</Button>
+        <Button type="button" variant="danger" onClick={() => {
+          if (!window.confirm("Delete this company and every issue that belongs to it? This cannot be undone.")) return;
+          void run(async () => {
+            await send(`/api/v1/companies/${company.id}`, { method: "DELETE" });
+            router.push("/companies");
+          });
+        }}>Delete company</Button>
       </div>
-      <div className="flex flex-wrap gap-3">
-        {companies.map((company) => {
-          const membership = user.companies.find((item) => item.companyId === company.id);
-          return (
-            <label key={company.id} className="flex items-center gap-2 text-xs text-muted">
-              <input
-                type="checkbox"
-                checked={Boolean(membership)}
-                onChange={(event) => void run(async () => {
-                  if (event.target.checked) await send(`/api/v1/companies/${company.id}/members`, { method: "POST", body: JSON.stringify({ userId: user.id, delegated: false }) });
-                  else await send(`/api/v1/companies/${company.id}/members/${user.id}`, { method: "DELETE" });
-                })}
-              />
-              {company.name}
-              {canDelegate && membership ? (
-                <span className="inline-flex items-center gap-1">
-                  <input
-                    type="checkbox"
-                    checked={membership.delegated}
-                    onChange={(event) => void run(() => send(`/api/v1/companies/${company.id}/members`, { method: "POST", body: JSON.stringify({ userId: user.id, delegated: event.target.checked }) }))}
-                  />
-                  Delegate
-                </span>
-              ) : null}
-            </label>
-          );
-        })}
+    </form>
+  );
+}
+
+export function EmployeeForm({ roles }: { roles: Role[] }) {
+  const { error, message, setMessage, run } = useRefresh();
+  return (
+    <form
+      className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = Object.fromEntries(new FormData(form).entries());
+        void run(async () => {
+          await send("/api/v1/users", { method: "POST", body: JSON.stringify(data) });
+          form.reset();
+          setMessage("Employee created. They can sign in with the password you set.");
+        });
+      }}
+    >
+      <Field label="Name"><Input name="name" required /></Field>
+      <Field label="Email"><Input name="email" type="email" required /></Field>
+      <Field label="Password"><Input name="password" type="password" required minLength={8} /></Field>
+      <Field label="Role">
+        <Select name="role" defaultValue="HANDLER">{roles.map((role) => <option key={role} value={role}>{ROLE_LABEL[role]}</option>)}</Select>
+      </Field>
+      {error ? <p className="text-sm text-danger md:col-span-2">{error}</p> : null}
+      {message ? <p className="text-sm text-ok md:col-span-2">{message}</p> : null}
+      <Button type="submit">Create employee</Button>
+    </form>
+  );
+}
+
+export function EmployeeEditor({ user, roles, canDelete }: { user: { id: string; name: string; email: string; role: string; active: boolean }; roles: Role[]; canDelete: boolean }) {
+  const router = useRouter();
+  const { error, message, setMessage, run } = useRefresh();
+  return (
+    <form
+      className="grid max-w-xl gap-3 rounded-md border border-line bg-panel p-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+        void run(async () => {
+          await send(`/api/v1/users/${user.id}`, { method: "PATCH", body: JSON.stringify(data) });
+          setMessage("Employee saved.");
+        });
+      }}
+    >
+      <Field label="Name"><Input name="name" defaultValue={user.name} required /></Field>
+      <Field label="Email"><Input name="email" type="email" defaultValue={user.email} required /></Field>
+      <Field label="Role">
+        <Select name="role" defaultValue={user.role}>{roles.map((role) => <option key={role} value={role}>{ROLE_LABEL[role]}</option>)}</Select>
+      </Field>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {message ? <p className="text-sm text-ok">{message}</p> : null}
+      <div className="flex gap-2">
+        <Button type="submit">Save</Button>
+        {canDelete ? (
+          <Button type="button" variant="danger" onClick={() => {
+            if (!window.confirm("Delete this employee permanently? Their account is removed. Names already written on issues stay.")) return;
+            void run(async () => {
+              await send(`/api/v1/users/${user.id}`, { method: "DELETE" });
+              router.push("/employees");
+            });
+          }}>Delete employee</Button>
+        ) : null}
       </div>
-      {error ? <p className="text-xs text-danger">{error}</p> : null}
-    </div>
+    </form>
+  );
+}
+
+export function ShareForm({ companyId }: { companyId: string }) {
+  const { error, run } = useRefresh();
+  const [token, setToken] = useState("");
+  return (
+    <form
+      className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+        const expiresAt = typeof data.expiresAt === "string" && data.expiresAt ? new Date(data.expiresAt).toISOString() : null;
+        void run(async () => {
+          const created = await send<{ token: string }>(`/api/v1/companies/${companyId}/share-links`, {
+            method: "POST",
+            body: JSON.stringify({ permission: data.permission, expiresAt }),
+          });
+          setToken(created.token);
+        });
+      }}
+    >
+      <Field label="Permission">
+        <Select name="permission" defaultValue="READ">{SHARE_PERMISSIONS.map((item) => <option key={item} value={item}>{SHARE_LABEL[item]}</option>)}</Select>
+      </Field>
+      <Field label="Expires"><Input name="expiresAt" type="datetime-local" /></Field>
+      {error ? <p className="text-sm text-danger md:col-span-2">{error}</p> : null}
+      {token ? <p className="text-sm text-ok md:col-span-2 break-all">Link created. Copy it now. It will not be shown again: {typeof window === "undefined" ? "" : `${window.location.origin}/share/${token}`}</p> : null}
+      <Button type="submit">Create share link</Button>
+    </form>
+  );
+}
+
+export function RevokeShare({ id }: { id: string }) {
+  const { error, run } = useRefresh();
+  return (
+    <span>
+      <Button type="button" variant="ghost" onClick={() => void run(() => send(`/api/v1/share-links/${id}/revoke`, { method: "POST", body: "{}" }))}>Revoke</Button>
+      {error ? <span className="ml-2 text-xs text-danger">{error}</span> : null}
+    </span>
   );
 }
 
 export function ProfileForm({ userId, name }: { userId: string; name: string }) {
-  const router = useRouter();
-  const [value, setValue] = useState(name);
-  const [message, setMessage] = useState("");
+  const { error, message, setMessage, run } = useRefresh();
   return (
-    <form className="max-w-md space-y-3" onSubmit={async (event) => {
+    <form className="space-y-3" onSubmit={(event) => {
       event.preventDefault();
-      setMessage("");
-      try {
-        await send(`/api/v1/users/${userId}`, { method: "PATCH", body: JSON.stringify({ name: value }) });
-        setMessage("Profile saved");
-        router.refresh();
-      } catch (caught) {
-        setMessage(caught instanceof Error ? caught.message : "Could not save your profile");
-      }
+      const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+      void run(async () => {
+        await send(`/api/v1/users/${userId}`, { method: "PATCH", body: JSON.stringify(data) });
+        setMessage("Profile saved.");
+      });
     }}>
-      <Field label="Your name"><Input value={value} onChange={(event) => setValue(event.target.value)} /></Field>
+      <Field label="Name"><Input name="name" defaultValue={name} required /></Field>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {message ? <p className="text-sm text-ok">{message}</p> : null}
       <Button type="submit">Save profile</Button>
-      {message ? <p className="text-sm text-muted">{message}</p> : null}
     </form>
   );
 }
 
 export function PasswordForm() {
-  const [message, setMessage] = useState("");
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
+  const { error, message, setMessage, run } = useRefresh();
   return (
-    <form className="max-w-md space-y-3" onSubmit={async (event) => {
+    <form className="space-y-3" onSubmit={(event) => {
       event.preventDefault();
-      setMessage("");
-      try {
-        await send("/api/v1/users/me/password", { method: "POST", body: JSON.stringify({ currentPassword, newPassword }) });
-        setCurrentPassword("");
-        setNewPassword("");
-        setMessage("Password updated");
-      } catch (caught) {
-        setMessage(caught instanceof Error ? caught.message : "Could not change the password");
-      }
+      const form = event.currentTarget;
+      const data = Object.fromEntries(new FormData(form).entries());
+      void run(async () => {
+        await send("/api/v1/users/me/password", { method: "POST", body: JSON.stringify(data) });
+        form.reset();
+        setMessage("Password changed.");
+      });
     }}>
-      <Field label="Current password"><Input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></Field>
-      <Field label="New password"><Input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></Field>
+      <Field label="Current password"><Input name="currentPassword" type="password" required /></Field>
+      <Field label="New password"><Input name="newPassword" type="password" required minLength={8} /></Field>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {message ? <p className="text-sm text-ok">{message}</p> : null}
       <Button type="submit">Change password</Button>
-      {message ? <p className="text-sm text-muted">{message}</p> : null}
     </form>
   );
 }
 
 export function OrgSettings({ organizationName, timezone }: { organizationName: string; timezone: string }) {
-  const router = useRouter();
-  const [name, setName] = useState(organizationName);
-  const [zone, setZone] = useState(timezone);
-  const [message, setMessage] = useState("");
+  const { error, message, setMessage, run } = useRefresh();
   return (
-    <form className="max-w-md space-y-3" onSubmit={async (event) => {
+    <form className="space-y-3" onSubmit={(event) => {
       event.preventDefault();
-      try {
-        await send("/api/v1/settings", { method: "PATCH", body: JSON.stringify({ organizationName: name, timezone: zone }) });
-        setMessage("Settings saved");
-        router.refresh();
-      } catch (caught) {
-        setMessage(caught instanceof Error ? caught.message : "Could not save settings");
-      }
+      const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+      void run(async () => {
+        await send("/api/v1/settings", { method: "PATCH", body: JSON.stringify(data) });
+        setMessage("Settings saved.");
+      });
     }}>
-      <Field label="Organization name"><Input value={name} onChange={(event) => setName(event.target.value)} /></Field>
-      <Field label="Reminder timezone"><Input value={zone} onChange={(event) => setZone(event.target.value)} placeholder="UTC" /></Field>
+      <Field label="Organization name"><Input name="organizationName" defaultValue={organizationName} required /></Field>
+      <Field label="Timezone"><Input name="timezone" defaultValue={timezone} required /></Field>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {message ? <p className="text-sm text-ok">{message}</p> : null}
       <Button type="submit">Save settings</Button>
-      {message ? <p className="text-sm text-muted">{message}</p> : null}
     </form>
   );
 }
 
 export function NotificationActions() {
-  const router = useRouter();
-  return <Button variant="ghost" onClick={async () => { await send("/api/v1/notifications/read", { method: "POST", body: JSON.stringify({ all: true }) }); router.refresh(); }}>Mark all read</Button>;
+  const { run } = useRefresh();
+  return <Button type="button" variant="ghost" onClick={() => void run(() => send("/api/v1/notifications/read", { method: "POST", body: JSON.stringify({ all: true }) }))}>Mark all read</Button>;
 }
 
 export function ReadOne({ id }: { id: string }) {
-  const router = useRouter();
-  return <button className="text-xs text-accent-2" onClick={async () => { await send("/api/v1/notifications/read", { method: "POST", body: JSON.stringify({ id }) }); router.refresh(); }}>Mark read</button>;
+  const { run } = useRefresh();
+  return <Button type="button" variant="ghost" onClick={() => void run(() => send("/api/v1/notifications/read", { method: "POST", body: JSON.stringify({ id }) }))}>Mark read</Button>;
 }
 
-export function DeleteFilter({ id }: { id: string }) {
+export function IssueForm({
+  companies,
+  people,
+  defaultCompanyId,
+  canAssign,
+}: {
+  companies: { id: string; name: string; key: string; archivedAt: string | null }[];
+  people: { id: string; name: string }[];
+  defaultCompanyId: string;
+  canAssign: boolean;
+}) {
   const router = useRouter();
-  return <button className="text-xs text-faint" onClick={async () => { await send(`/api/v1/filters/${id}`, { method: "DELETE" }); router.refresh(); }}>Delete</button>;
+  const [error, setError] = useState("");
+  const active = companies.filter((company) => !company.archivedAt);
+  return (
+    <form
+      className="grid max-w-3xl gap-3 rounded-md border border-line bg-panel p-4"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setError("");
+        const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+        try {
+          const issue = await send<{ id: string }>("/api/v1/issues", {
+            method: "POST",
+            body: JSON.stringify({
+              ...data,
+              assigneeId: data.assigneeId || null,
+              dueDate: data.dueDate || null,
+            }),
+          });
+          router.push(`/issues/${issue.id}`);
+          router.refresh();
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : "Could not create the issue");
+        }
+      }}
+    >
+      <Field label="Customer company">
+        <Select name="companyId" defaultValue={defaultCompanyId || active[0]?.id} required>
+          {active.map((company) => <option key={company.id} value={company.id}>{company.name} ({company.key})</option>)}
+        </Select>
+      </Field>
+      <Field label="Title"><Input name="title" required /></Field>
+      <p className="text-xs text-muted">The issue ID is assigned when you save it: the company code plus the next number, such as ACME-0001. Deleted numbers are not reused.</p>
+      <Field label="Description"><MarkdownField name="description" /></Field>
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label="Status"><Select name="status" defaultValue="OPEN">{ISSUE_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}</Select></Field>
+        <Field label="Priority"><Select name="priority" defaultValue="P3">{PRIORITIES.map((priority) => <option key={priority} value={priority}>{PRIORITY_LABEL[priority]}</option>)}</Select></Field>
+        <Field label="Assignee">
+          <Select name="assigneeId" defaultValue="" disabled={!canAssign}>
+            <option value="">Unassigned</option>
+            {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+          </Select>
+        </Field>
+        <Field label="Due date"><Input name="dueDate" type="date" /></Field>
+      </div>
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      <Button type="submit">Create issue</Button>
+    </form>
+  );
 }

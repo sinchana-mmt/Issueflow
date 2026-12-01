@@ -6,6 +6,8 @@ export function proxy(request: NextRequest) {
   if (
     pathname.startsWith("/api/auth") ||
     pathname.startsWith("/api/health") ||
+    pathname.startsWith("/api/share") ||
+    pathname.startsWith("/share") ||
     pathname.startsWith("/_next") ||
     pathname === "/favicon.ico"
   ) {

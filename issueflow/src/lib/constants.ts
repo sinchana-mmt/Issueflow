@@ -1,53 +1,44 @@
-export const ROLES = ["SUPERADMIN", "ADMIN", "USER"] as const;
+export const ROLES = ["SUPERADMIN", "ADMIN", "HANDLER", "VIEWER"] as const;
 export type Role = (typeof ROLES)[number];
 
-export const DEFAULT_USER_PASSWORD = "Admin@1234";
-
-export const ISSUE_TYPES = ["BUG", "TASK", "STORY", "FEATURE", "RESEARCH"] as const;
-export type IssueType = (typeof ISSUE_TYPES)[number];
-
-export const ISSUE_STATUSES = ["BACKLOG", "TODO", "IN_PROGRESS", "IN_REVIEW", "BLOCKED", "DONE"] as const;
+export const ISSUE_STATUSES = ["OPEN", "PENDING", "IN_PROGRESS", "CLOSED"] as const;
 export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 
-export const PRIORITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
+export const PRIORITIES = ["P1", "P2", "P3", "P4"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
-export const DEPENDENCY_TYPES = ["BLOCKS", "RELATES", "DUPLICATES"] as const;
-export const LINK_TYPES = ["BLOCKS", "BLOCKED_BY", "RELATES", "DUPLICATES"] as const;
+export const SHARE_PERMISSIONS = ["READ", "COMMENT", "UPLOAD"] as const;
+export type SharePermission = (typeof SHARE_PERMISSIONS)[number];
 
 export const STATUS_LABEL: Record<string, string> = {
-  BACKLOG: "Backlog",
-  TODO: "To Do",
+  OPEN: "Open",
+  PENDING: "Pending",
   IN_PROGRESS: "In Progress",
-  IN_REVIEW: "In Review",
-  BLOCKED: "Blocked",
-  DONE: "Done",
+  CLOSED: "Closed",
 };
 
 export const PRIORITY_LABEL: Record<string, string> = {
-  CRITICAL: "Critical",
-  HIGH: "High",
-  MEDIUM: "Medium",
-  LOW: "Low",
-};
-
-export const TYPE_LABEL: Record<string, string> = {
-  BUG: "Bug",
-  TASK: "Task",
-  STORY: "Story",
-  FEATURE: "Feature",
-  RESEARCH: "Research",
+  P1: "P1 — Critical",
+  P2: "P2 — High",
+  P3: "P3 — Medium",
+  P4: "P4 — Low",
 };
 
 export const ROLE_LABEL: Record<string, string> = {
-  SUPERADMIN: "Superadmin",
-  ADMIN: "Admin",
-  USER: "User",
+  SUPERADMIN: "Super Admin",
+  ADMIN: "Internal Admin",
+  HANDLER: "Issue Handler",
+  VIEWER: "Internal Viewer",
 };
 
-export const TAG_COLORS = ["#6366f1", "#3dd68c", "#f5b942", "#f07178", "#22d3ee", "#c084fc", "#fb923c", "#94a3b8"];
+export const SHARE_LABEL: Record<string, string> = {
+  READ: "Read only",
+  COMMENT: "Read and comment",
+  UPLOAD: "Read, comment, and upload",
+};
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+export const MAX_EXPORT_ROWS = 5000;
 
 export const ACTIVITY_LABEL: Record<string, string> = {
   ISSUE_CREATED: "created the issue",
@@ -55,18 +46,13 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   DESCRIPTION_CHANGED: "changed the description",
   STATUS_CHANGED: "changed the status",
   PRIORITY_CHANGED: "changed the priority",
-  TYPE_CHANGED: "changed the type",
   ASSIGNEE_CHANGED: "changed the assignee",
-  TAGS_CHANGED: "changed tags",
+  ESCALATED: "escalated the issue",
   DUE_DATE_CHANGED: "changed the due date",
   COMMENT_ADDED: "added a comment",
-  COMMENT_EDITED: "edited a comment",
   COMMENT_DELETED: "deleted a comment",
   ATTACHMENT_UPLOADED: "uploaded an attachment",
   ATTACHMENT_DELETED: "deleted an attachment",
-  DEPENDENCY_ADDED: "added a dependency",
-  DEPENDENCY_REMOVED: "removed a dependency",
   ARCHIVED: "archived the issue",
   RESTORED: "restored the issue",
-  DUPLICATED: "duplicated the issue",
 };

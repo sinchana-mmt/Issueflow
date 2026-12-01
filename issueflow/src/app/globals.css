@@ -92,3 +92,11 @@ body {
 .markdown input[type="checkbox"] {
   margin-right: 0.4rem;
 }
+
+table thead th {
+  letter-spacing: 0.04em;
+}
+
+table tbody tr:hover {
+  background: color-mix(in srgb, var(--color-panel) 80%, transparent);
+}

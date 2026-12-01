@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { passwordChangeSchema, userCreateSchema, userPatchSchema, parseBody } from "@/lib/validators";
 import { assertCan, audit } from "@/server/access";
+import { formatIssueKey } from "@/lib/keys";
 
 const publicUser = {
   id: true,
@@ -16,27 +17,44 @@ const publicUser = {
   role: true,
   active: true,
   createdAt: true,
-  memberships: { select: { companyId: true, delegated: true } },
 } as const;
 
-export async function listPeople(actor: Actor) {
-  if (actor.role !== "USER") return listUsers(actor);
-  const rows = await prisma.companyMember.findMany({
-    where: { company: { members: { some: { userId: actor.id } } } },
-    include: { user: { select: publicUser } },
+export async function listPeople() {
+  const users = await prisma.user.findMany({
+    where: { active: true },
+    select: { id: true, name: true, email: true, role: true },
+    orderBy: { name: "asc" },
   });
-  const seen = new Map<string, (typeof rows)[number]["user"]>();
-  for (const row of rows) seen.set(row.user.id, row.user);
-  return [...seen.values()].map(serializeUser).sort((a, b) => a.name.localeCompare(b.name));
+  return users;
 }
 
-export async function listUsers(actor: Actor) {
-  if (actor.role === "USER") throw forbidden();
+export async function listUsers() {
   const users = await prisma.user.findMany({
     select: publicUser,
     orderBy: { name: "asc" },
   });
   return users.map(serializeUser);
+}
+
+export async function getEmployee(userId: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: publicUser });
+  if (!user) throw new AppError(404, "NOT_FOUND", "Employee not found");
+  const issues = await prisma.issue.findMany({
+    where: { assigneeId: userId, archivedAt: null, status: { not: "CLOSED" } },
+    include: { company: { select: { key: true } } },
+    orderBy: { updatedAt: "desc" },
+    take: 30,
+  });
+  return {
+    ...serializeUser(user),
+    assigned: issues.map((issue) => ({
+      id: issue.id,
+      key: formatIssueKey(issue.company.key, issue.number),
+      title: issue.title,
+      status: issue.status,
+      priority: issue.priority,
+    })),
+  };
 }
 
 export async function provisionUser(input: { name: string; email: string; password: string; role: Role }) {
@@ -74,35 +92,37 @@ export async function provisionUser(input: { name: string; email: string; passwo
 }
 
 export async function createUser(actor: Actor, body: unknown) {
-  assertCan(actor, "user.create");
+  assertCan(actor, "user.manage");
   const input = parseBody(userCreateSchema, body);
-  if (actor.role !== "SUPERADMIN" && input.role !== "USER") {
-    throw new AppError(403, "FORBIDDEN", "Only a superadmin can assign Admin or Superadmin");
-  }
+  if (!assignableRole(actor, input.role)) throw forbidden();
   const user = await provisionUser(input);
-  await audit(actor.id, "user.create", "user", user.id, user.email);
+  await audit(actor.id, "user.create", "user", user.id, `${user.email} ${user.role}`);
   return user;
 }
 
 export async function updateUser(actor: Actor, userId: string, body: unknown) {
   const input = parseBody(userPatchSchema, body);
   const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user) throw new AppError(404, "NOT_FOUND", "User not found");
+  if (!user) throw new AppError(404, "NOT_FOUND", "Employee not found");
   const self = actor.id === user.id;
-  if (!self) assertCan(actor, "user.update");
+  if (!self) assertCan(actor, "user.manage");
+  if (!self && (user.role === "ADMIN" || user.role === "SUPERADMIN") && actor.role !== "SUPERADMIN") throw forbidden();
   if (self && (input.role || input.active === false)) {
     throw new AppError(400, "VALIDATION_ERROR", "You cannot change your own role or deactivate yourself");
   }
-  if (input.role && input.role !== user.role && !can(actor, "user.update")) throw forbidden();
-  if ((input.role === "SUPERADMIN" || user.role === "SUPERADMIN") && actor.role !== "SUPERADMIN") {
-    throw forbidden();
+  if (input.role && input.role !== user.role) {
+    if (!can(actor, "user.role") && !assignableRole(actor, input.role)) throw forbidden();
+    if (!assignableRole(actor, input.role) || !assignableRole(actor, user.role as Role)) throw forbidden();
   }
-  if (input.active === false && user.role === "SUPERADMIN") {
-    const others = await prisma.user.count({ where: { role: "SUPERADMIN", active: true, NOT: { id: user.id } } });
-    if (others === 0) throw new AppError(400, "VALIDATION_ERROR", "At least one active superadmin is required");
-  }
+  if ((input.role === "SUPERADMIN" || user.role === "SUPERADMIN") && actor.role !== "SUPERADMIN") throw forbidden();
+  if (input.active === false && user.role === "SUPERADMIN") await assertNotLastSuperAdmin(user.id);
   let email: string | undefined;
-  if (input.email) {
+  if (input.email && !self) {
+    const next = workEmail(input.email);
+    if (!next) throw new AppError(400, "VALIDATION_ERROR", "Use a real company email address");
+    email = next;
+  }
+  if (self && input.email) {
     const next = workEmail(input.email);
     if (!next) throw new AppError(400, "VALIDATION_ERROR", "Use a real company email address");
     email = next;
@@ -113,41 +133,27 @@ export async function updateUser(actor: Actor, userId: string, body: unknown) {
   }
   const updated = await prisma.user.update({
     where: { id: user.id },
-    data: {
-      name: input.name,
-      email,
-      role: input.role,
-      active: input.active,
-    },
+    data: { name: input.name, email, role: input.role, active: input.active },
     select: publicUser,
   });
   if (!self) {
-    await audit(actor.id, input.active === false ? "user.deactivate" : "user.update", "user", user.id, updated.email);
+    await audit(actor.id, input.active === false ? "user.deactivate" : "user.update", "user", user.id, `${updated.email} ${updated.role}`);
   }
   return serializeUser(updated);
 }
 
 export async function deleteUser(actor: Actor, userId: string) {
-  assertCan(actor, "user.delete");
+  assertCan(actor, "user.manage");
   if (actor.id === userId) throw new AppError(400, "VALIDATION_ERROR", "You cannot delete your own account");
   const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user) throw new AppError(404, "NOT_FOUND", "User not found");
+  if (!user) throw new AppError(404, "NOT_FOUND", "Employee not found");
   if (user.role === "SUPERADMIN") {
-    const others = await prisma.user.count({ where: { role: "SUPERADMIN", active: true, NOT: { id: user.id } } });
-    if (others === 0) throw new AppError(400, "VALIDATION_ERROR", "At least one active superadmin is required");
+    if (actor.role !== "SUPERADMIN") throw forbidden();
+    await assertNotLastSuperAdmin(user.id);
   }
-  await prisma.$transaction(async (tx) => {
-    await tx.company.updateMany({ where: { createdById: userId }, data: { createdById: actor.id } });
-    await tx.issue.updateMany({ where: { reporterId: userId }, data: { reporterId: actor.id } });
-    await tx.issue.updateMany({ where: { assigneeId: userId }, data: { assigneeId: null } });
-    await tx.comment.updateMany({ where: { authorId: userId }, data: { authorId: actor.id } });
-    await tx.attachment.updateMany({ where: { uploadedById: userId }, data: { uploadedById: actor.id } });
-    await tx.activityLog.updateMany({ where: { actorId: userId }, data: { actorId: actor.id } });
-    await tx.adminAudit.updateMany({ where: { actorId: userId }, data: { actorId: actor.id } });
-    await tx.dependency.updateMany({ where: { createdById: userId }, data: { createdById: actor.id } });
-    await tx.user.delete({ where: { id: userId } });
-  });
-  await audit(actor.id, "user.delete", "user", userId, user.email);
+  if (user.role === "ADMIN" && actor.role !== "SUPERADMIN") throw forbidden();
+  await prisma.user.delete({ where: { id: userId } });
+  await audit(actor.id, "user.delete", "user", userId, `${user.email} ${user.role}`);
   return { deleted: true };
 }
 
@@ -169,22 +175,24 @@ export async function changeOwnPassword(actor: Actor, body: unknown) {
   return { changed: true };
 }
 
-function serializeUser(user: {
-  id: string;
-  name: string;
-  email: string;
-  role: string;
-  active: boolean;
-  createdAt: Date;
-  memberships?: { companyId: string; delegated: boolean }[];
-}) {
+function assignableRole(actor: Actor, role: Role) {
+  if (!ROLES.includes(role)) return false;
+  if (actor.role === "SUPERADMIN") return true;
+  return role === "HANDLER" || role === "VIEWER";
+}
+
+async function assertNotLastSuperAdmin(userId: string) {
+  const others = await prisma.user.count({ where: { role: "SUPERADMIN", active: true, NOT: { id: userId } } });
+  if (others === 0) throw new AppError(400, "VALIDATION_ERROR", "At least one active super admin is required");
+}
+
+function serializeUser(user: { id: string; name: string; email: string; role: string; active: boolean; createdAt: Date }) {
   return {
     id: user.id,
     name: user.name,
     email: user.email,
-    role: ROLES.includes(user.role as Role) ? (user.role as Role) : "USER",
+    role: user.role,
     active: user.active,
     createdAt: user.createdAt.toISOString(),
-    companies: user.memberships || [],
   };
 }

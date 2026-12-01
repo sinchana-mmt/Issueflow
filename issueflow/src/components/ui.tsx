@@ -1,3 +1,4 @@
+import { PRIORITY_LABEL, STATUS_LABEL } from "@/lib/constants";
 import { cn } from "@/lib/ui";
 import type { ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 
@@ -39,6 +40,16 @@ export function Field({ label, children }: { label: string; children: React.Reac
       {children}
     </label>
   );
+}
+
+export function StatusBadge({ status }: { status: string }) {
+  const tone = status === "CLOSED" ? "ok" : status === "IN_PROGRESS" ? "medium" : status === "PENDING" ? "warn" : "neutral";
+  return <Badge tone={tone}>{STATUS_LABEL[status] || status}</Badge>;
+}
+
+export function PriorityBadge({ priority }: { priority: string }) {
+  const tone = priority === "P1" ? "critical" : priority === "P2" ? "high" : priority === "P3" ? "medium" : "low";
+  return <Badge tone={tone}>{PRIORITY_LABEL[priority] || priority}</Badge>;
 }
 
 export function Badge({ children, tone = "neutral" }: { children: React.ReactNode; tone?: "neutral" | "critical" | "high" | "medium" | "low" | "ok" | "warn" }) {

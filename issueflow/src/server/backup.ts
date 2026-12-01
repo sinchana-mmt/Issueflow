@@ -17,7 +17,13 @@ export async function runBackup() {
   await exec("tar", ["-czf", archivePath, "-C", runtimeEnv.attachmentDir(), "."]);
   await prune(directory, /^issueflow-.*\.sql$/);
   await prune(directory, /^attachments-.*\.tar\.gz$/);
-  return { sqlPath, archivePath };
+  const offhost = runtimeEnv.backupOffhostDir();
+  if (offhost) {
+    await fs.mkdir(offhost, { recursive: true });
+    await fs.copyFile(sqlPath, path.join(offhost, path.basename(sqlPath)));
+    await fs.copyFile(archivePath, path.join(offhost, path.basename(archivePath)));
+  }
+  return { sqlPath, archivePath, offhost: offhost || null };
 }
 
 async function prune(directory: string, pattern: RegExp) {

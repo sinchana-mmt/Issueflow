@@ -14,22 +14,28 @@ model User {
   image         String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
-  role          String    @default("USER")
+  role          String    @default("HANDLER")
   active        Boolean   @default(true)
   sessions      Session[]
   accounts      Account[]
 
-  createdCompanies    Company[]       @relation("CompanyCreator")
-  memberships         CompanyMember[]
-  reportedIssues      Issue[]         @relation("IssueReporter")
-  assignedIssues      Issue[]         @relation("IssueAssignee")
+  createdCompanies    Company[]      @relation("CompanyCreator")
+  reportedIssues      Issue[]        @relation("IssueReporter")
+  assignedIssues      Issue[]        @relation("IssueAssignee")
+  escalatedIssues     Issue[]        @relation("IssueEscalation")
   comments            Comment[]
   uploadedAttachments Attachment[]
   activities          ActivityLog[]
   notifications       Notification[]
   savedFilters        SavedFilter[]
   adminAudits         AdminAudit[]
-  dependenciesCreated Dependency[]
+  assignmentsMade     Assignment[]   @relation("AssignmentActor")
+  assignmentsFrom     Assignment[]   @relation("AssignmentFrom")
+  assignmentsTo       Assignment[]   @relation("AssignmentTo")
+  escalationsMade     Escalation[]   @relation("EscalationActor")
+  escalationsFrom     Escalation[]   @relation("EscalationFrom")
+  escalationsTo       Escalation[]   @relation("EscalationTo")
+  shareLinks          ShareLink[]
 
   @@unique([email])
   @@index([role, active])
@@ -92,103 +98,77 @@ model AppSetting {
 }
 
 model Company {
-  id              String          @id @default(cuid())
+  id              String     @id @default(cuid())
+  compId          String     @unique
   name            String
-  key             String          @unique
-  nextIssueNumber Int             @default(1)
-  createdById     String
-  createdBy       User            @relation("CompanyCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
-  members         CompanyMember[]
+  key             String     @unique
+  description     String?
+  contact         String?
+  nextIssueNumber Int        @default(1)
+  createdById     String?
+  createdBy       User?      @relation("CompanyCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  archivedAt      DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
   issues          Issue[]
-  tags            Tag[]
+  shareLinks      ShareLink[]
 
   @@index([name])
-}
-
-model CompanyMember {
-  companyId String
-  userId    String
-  delegated Boolean  @default(false)
-  createdAt DateTime @default(now())
-  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@id([companyId, userId])
-  @@index([userId])
+  @@index([archivedAt])
 }
 
 model Issue {
-  id          String      @id @default(cuid())
-  companyId   String
-  company     Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  number      Int
-  title       String
-  description String?
-  type        IssueType
-  status      IssueStatus @default(BACKLOG)
-  priority    Priority    @default(MEDIUM)
-  assigneeId  String?
-  assignee    User?       @relation("IssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
-  reporterId  String
-  reporter    User        @relation("IssueReporter", fields: [reporterId], references: [id], onDelete: Restrict)
-  dueDate     DateTime?   @db.Date
-  parentId    String?
-  parent      Issue?      @relation("IssueChildren", fields: [parentId], references: [id], onDelete: Cascade)
-  children    Issue[]     @relation("IssueChildren")
-  rank        Float       @default(1000)
-  archivedAt  DateTime?
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
-  tags        IssueTag[]
-  comments    Comment[]
-  attachments Attachment[]
-  activities  ActivityLog[]
+  id            String      @id @default(cuid())
+  companyId     String
+  company       Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  number        Int
+  title         String
+  description   String?
+  status        IssueStatus @default(OPEN)
+  priority      Priority    @default(P3)
+  assigneeId    String?
+  assignee      User?       @relation("IssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  reporterId    String?
+  reporter      User?       @relation("IssueReporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  reporterName  String      @default("")
+  escalatedToId String?
+  escalatedTo   User?       @relation("IssueEscalation", fields: [escalatedToId], references: [id], onDelete: SetNull)
+  dueDate       DateTime?   @db.Date
+  closedAt      DateTime?
+  archivedAt    DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  comments      Comment[]
+  attachments   Attachment[]
+  activities    ActivityLog[]
   notifications Notification[]
-  blocking    Dependency[] @relation("DependencySource")
-  blockedBy   Dependency[] @relation("DependencyTarget")
+  assignments   Assignment[]
+  escalations   Escalation[]
 
   @@unique([companyId, number])
-  @@index([companyId, status, rank])
+  @@index([companyId, status])
   @@index([assigneeId, status])
+  @@index([escalatedToId])
+  @@index([reporterId])
   @@index([dueDate])
+  @@index([closedAt])
   @@index([updatedAt])
   @@index([archivedAt])
-  @@index([parentId])
-}
-
-model Tag {
-  id        String     @id @default(cuid())
-  companyId String
-  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  name      String
-  color     String
-  createdAt DateTime   @default(now())
-  issues    IssueTag[]
-
-  @@unique([companyId, name])
-}
-
-model IssueTag {
-  issueId String
-  tagId   String
-  issue   Issue  @relation(fields: [issueId], references: [id], onDelete: Cascade)
-  tag     Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
-
-  @@id([issueId, tagId])
-  @@index([tagId])
 }
 
 model Comment {
-  id        String   @id @default(cuid())
-  issueId   String
-  issue     Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
-  authorId  String
-  author    User     @relation(fields: [authorId], references: [id], onDelete: Restrict)
-  body      String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String    @id @default(cuid())
+  issueId     String
+  issue       Issue     @relation(fields: [issueId], references: [id], onDelete: Restrict)
+  authorId    String?
+  author      User?     @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  authorName  String
+  body        String
+  internal    Boolean   @default(true)
+  shareLinkId String?
+  shareLink   ShareLink? @relation(fields: [shareLinkId], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@index([issueId, createdAt])
 }
@@ -196,9 +176,10 @@ model Comment {
 model ActivityLog {
   id        String   @id @default(cuid())
   issueId   String
-  issue     Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
-  actorId   String
-  actor     User     @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  issue     Issue    @relation(fields: [issueId], references: [id], onDelete: Restrict)
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorName String
   action    String
   field     String?
   oldValue  String?
@@ -209,33 +190,55 @@ model ActivityLog {
 }
 
 model Attachment {
-  id           String   @id @default(cuid())
-  issueId      String
-  issue        Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
-  fileName     String
-  storedName   String   @unique
-  mimeType     String
-  sizeBytes    Int
-  uploadedById String
-  uploadedBy   User     @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
-  createdAt    DateTime @default(now())
+  id             String    @id @default(cuid())
+  issueId        String
+  issue          Issue     @relation(fields: [issueId], references: [id], onDelete: Restrict)
+  fileName       String
+  storedName     String    @unique
+  mimeType       String
+  sizeBytes      Int
+  uploadedById   String?
+  uploadedBy     User?     @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  uploadedByName String
+  shareLinkId    String?
+  shareLink      ShareLink? @relation(fields: [shareLinkId], references: [id], onDelete: SetNull)
+  createdAt      DateTime  @default(now())
 
   @@index([issueId])
 }
 
-model Dependency {
-  id          String         @id @default(cuid())
-  issueId     String
-  issue       Issue          @relation("DependencySource", fields: [issueId], references: [id], onDelete: Cascade)
-  relatedId   String
-  related     Issue          @relation("DependencyTarget", fields: [relatedId], references: [id], onDelete: Cascade)
-  type        DependencyType
-  createdById String
-  createdBy   User           @relation(fields: [createdById], references: [id], onDelete: Restrict)
-  createdAt   DateTime       @default(now())
+model Assignment {
+  id         String   @id @default(cuid())
+  issueId    String
+  issue      Issue    @relation(fields: [issueId], references: [id], onDelete: Restrict)
+  actorId    String?
+  actor      User?    @relation("AssignmentActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorName  String   @default("")
+  fromUserId String?
+  fromUser   User?    @relation("AssignmentFrom", fields: [fromUserId], references: [id], onDelete: SetNull)
+  toUserId   String?
+  toUser     User?    @relation("AssignmentTo", fields: [toUserId], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now())
 
-  @@unique([issueId, relatedId, type])
-  @@index([relatedId])
+  @@index([issueId, createdAt])
+}
+
+model Escalation {
+  id         String   @id @default(cuid())
+  issueId    String
+  issue      Issue    @relation(fields: [issueId], references: [id], onDelete: Restrict)
+  actorId    String?
+  actor      User?    @relation("EscalationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorName  String   @default("")
+  fromUserId String?
+  fromUser   User?    @relation("EscalationFrom", fields: [fromUserId], references: [id], onDelete: SetNull)
+  toUserId   String?
+  toUser     User?    @relation("EscalationTo", fields: [toUserId], references: [id], onDelete: SetNull)
+  toName     String   @default("")
+  reason     String
+  createdAt  DateTime @default(now())
+
+  @@index([issueId, createdAt])
 }
 
 model Notification {
@@ -267,8 +270,9 @@ model SavedFilter {
 
 model AdminAudit {
   id         String   @id @default(cuid())
-  actorId    String
-  actor      User     @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorName  String   @default("")
   action     String
   targetType String
   targetId   String?
@@ -278,40 +282,53 @@ model AdminAudit {
   @@index([createdAt])
 }
 
-enum IssueType {
-  BUG
-  TASK
-  STORY
-  FEATURE
-  RESEARCH
+model ShareLink {
+  id          String          @id @default(cuid())
+  companyId   String
+  company     Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  tokenHash   String          @unique
+  permission  SharePermission
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  createdById String?
+  createdBy   User?           @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime        @default(now())
+  comments    Comment[]
+  attachments Attachment[]
+
+  @@index([companyId])
 }
 
 enum IssueStatus {
-  BACKLOG
-  TODO
+  OPEN
+  PENDING
   IN_PROGRESS
-  IN_REVIEW
-  BLOCKED
-  DONE
+  CLOSED
 }
 
 enum Priority {
-  CRITICAL
-  HIGH
-  MEDIUM
-  LOW
+  P1
+  P2
+  P3
+  P4
 }
 
-enum DependencyType {
-  BLOCKS
-  RELATES
-  DUPLICATES
+enum SharePermission {
+  READ
+  COMMENT
+  UPLOAD
 }
 
 enum NotificationType {
   ASSIGNED
+  REASSIGNED
+  ESCALATED
   COMMENT
   MENTION
+  PRIORITY_CHANGED
+  STATUS_CHANGED
+  CLOSED
+  REOPENED
   DUE_TOMORROW
   DUE_TODAY
   OVERDUE

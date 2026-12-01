@@ -1,6 +1,5 @@
 export function formatIssueKey(companyKey: string, number: number) {
-  const width = Math.max(3, String(number).length);
-  return `${companyKey}-${String(number).padStart(width, "0")}`;
+  return `${companyKey}-${String(number).padStart(4, "0")}`;
 }
 
 export function parseIssueKey(value: string) {

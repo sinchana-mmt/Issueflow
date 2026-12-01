@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { PgBoss } from "pg-boss";
 import { runtimeEnv } from "@/lib/env";
 import { runBackup } from "@/server/backup";
@@ -20,6 +21,11 @@ async function main() {
     const result = await runBackup();
     console.log("Backup written", result.sqlPath);
   });
+  const health = createServer((req, res) => {
+    res.writeHead(req.url === "/health" ? 200 : 404);
+    res.end(req.url === "/health" ? "ok" : "");
+  });
+  health.listen(8081, "0.0.0.0");
   console.log("IssueFlow worker started");
   const shutdown = async () => {
     await boss.stop();

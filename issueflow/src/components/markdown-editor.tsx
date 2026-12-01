@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { useEditor, EditorContent } from "@tiptap/react";
+import { useRouter } from "next/navigation";
+import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import LinkExtension from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -11,6 +11,7 @@ import Underline from "@tiptap/extension-underline";
 import TurndownService from "turndown";
 import { useState } from "react";
 import { Button } from "@/components/ui";
+import { send } from "@/lib/ui";
 
 const turndown = new TurndownService();
 turndown.addRule("taskItem", {
@@ -47,25 +48,8 @@ export function MarkdownEditor({ html, onSave }: { html: string; onSave: (markdo
   }
 
   return (
-    <div className="rounded-[12px] border border-line bg-canvas p-3">
-      <div className="mb-2 flex flex-wrap gap-1">
-        <ToolbarButton label="B" onClick={() => editor?.chain().focus().toggleBold().run()} />
-        <ToolbarButton label="I" onClick={() => editor?.chain().focus().toggleItalic().run()} />
-        <ToolbarButton label="S" onClick={() => editor?.chain().focus().toggleStrike().run()} />
-        <ToolbarButton label="H2" onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()} />
-        <ToolbarButton label="List" onClick={() => editor?.chain().focus().toggleBulletList().run()} />
-        <ToolbarButton label="1." onClick={() => editor?.chain().focus().toggleOrderedList().run()} />
-        <ToolbarButton label="Check" onClick={() => editor?.chain().focus().toggleTaskList().run()} />
-        <ToolbarButton label="Code" onClick={() => editor?.chain().focus().toggleCodeBlock().run()} />
-        <ToolbarButton label="Quote" onClick={() => editor?.chain().focus().toggleBlockquote().run()} />
-        <ToolbarButton
-          label="Link"
-          onClick={() => {
-            const href = window.prompt("Link URL");
-            if (href) editor?.chain().focus().setLink({ href }).run();
-          }}
-        />
-      </div>
+    <div className="rounded-md border border-line bg-canvas p-3">
+      <Toolbar editor={editor} />
       <EditorContent editor={editor} />
       <div className="mt-3 flex gap-2">
         <Button
@@ -78,6 +62,71 @@ export function MarkdownEditor({ html, onSave }: { html: string; onSave: (markdo
         </Button>
         <Button variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
       </div>
+    </div>
+  );
+}
+
+const extensions = [
+  StarterKit,
+  Underline,
+  LinkExtension.configure({ openOnClick: false }),
+  Placeholder.configure({ placeholder: "Write with Markdown formatting" }),
+  TaskList,
+  TaskItem.configure({ nested: false }),
+];
+
+export function MarkdownField({ name }: { name: string }) {
+  const [markdown, setMarkdown] = useState("");
+  const editor = useEditor({
+    immediatelyRender: false,
+    extensions,
+    content: "<p></p>",
+    editorProps: { attributes: { class: "prose-editor text-sm" } },
+    onUpdate: ({ editor: current }) => setMarkdown(turndown.turndown(current.getHTML())),
+  });
+  return (
+    <div className="rounded-md border border-line bg-canvas p-3">
+      <Toolbar editor={editor} />
+      <EditorContent editor={editor} />
+      <input type="hidden" name={name} value={markdown} />
+    </div>
+  );
+}
+
+export function DescriptionEditor({ issueId, html }: { issueId: string; html: string }) {
+  const router = useRouter();
+  return (
+    <div className="rounded-md border border-line bg-panel p-4">
+      <MarkdownEditor
+        html={html}
+        onSave={async (markdown) => {
+          await send(`/api/v1/issues/${issueId}`, { method: "PATCH", body: JSON.stringify({ description: markdown }) });
+          router.refresh();
+        }}
+      />
+    </div>
+  );
+}
+
+function Toolbar({ editor }: { editor: Editor | null }) {
+  return (
+    <div className="mb-2 flex flex-wrap gap-1">
+      <ToolbarButton label="B" onClick={() => editor?.chain().focus().toggleBold().run()} />
+      <ToolbarButton label="I" onClick={() => editor?.chain().focus().toggleItalic().run()} />
+      <ToolbarButton label="S" onClick={() => editor?.chain().focus().toggleStrike().run()} />
+      <ToolbarButton label="H2" onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()} />
+      <ToolbarButton label="List" onClick={() => editor?.chain().focus().toggleBulletList().run()} />
+      <ToolbarButton label="1." onClick={() => editor?.chain().focus().toggleOrderedList().run()} />
+      <ToolbarButton label="Check" onClick={() => editor?.chain().focus().toggleTaskList().run()} />
+      <ToolbarButton label="Code" onClick={() => editor?.chain().focus().toggleCodeBlock().run()} />
+      <ToolbarButton label="Quote" onClick={() => editor?.chain().focus().toggleBlockquote().run()} />
+      <ToolbarButton
+        label="Link"
+        onClick={() => {
+          const href = window.prompt("Link URL");
+          if (href) editor?.chain().focus().setLink({ href }).run();
+        }}
+      />
     </div>
   );
 }

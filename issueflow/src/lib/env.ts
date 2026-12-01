@@ -14,6 +14,7 @@ export const runtimeEnv = {
   authUrl: () => env.BETTER_AUTH_URL || "http://localhost:3000",
   attachmentDir: () => env.ATTACHMENT_DIR || `${process.cwd()}/data/attachments`,
   backupDir: () => env.BACKUP_DIR || `${process.cwd()}/data/backups`,
+  backupOffhostDir: () => env.BACKUP_OFFHOST_DIR || "",
   reminderCron: () => env.REMINDER_CRON || "*/15 * * * *",
   backupCron: () => env.BACKUP_CRON || "15 2 * * *",
 };

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { OrgSettings, PasswordForm, ProfileForm } from "@/components/manage";
 import { ROLE_LABEL } from "@/lib/constants";
@@ -14,8 +15,8 @@ export default async function SettingsPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight">Settings</h2>
-        <p className="text-sm text-muted">Your profile is here. Organization settings are for the superadmin.</p>
+        <h2 className="text-xl font-semibold tracking-tight">Administration</h2>
+        <p className="text-sm text-muted">Profile, password, and organization settings.</p>
       </div>
       <section className="max-w-md space-y-4 rounded-2xl border border-line bg-panel p-4">
         <h3 className="text-sm font-medium">Profile</h3>
@@ -24,6 +25,10 @@ export default async function SettingsPage() {
         <h3 className="pt-2 text-sm font-medium">Password</h3>
         <PasswordForm />
       </section>
+      <div className="flex gap-4 text-sm">
+        {can(actor, "audit.read") ? <Link className="text-accent-2" href="/audit">Audit history</Link> : null}
+        {can(actor, "company.manage") ? <Link className="text-accent-2" href="/companies">Share links live on each company</Link> : null}
+      </div>
       {can(actor, "settings.update") ? (
         <section className="max-w-md rounded-2xl border border-line bg-panel p-4">
           <h3 className="mb-3 text-sm font-medium">Admin settings</h3>

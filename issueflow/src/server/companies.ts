@@ -1,73 +1,108 @@
 import { cookies } from "next/headers";
 import { COMPANY_COOKIE } from "@/lib/company";
-import { AppError, forbidden } from "@/lib/errors";
+import { AppError } from "@/lib/errors";
 import type { Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import { companyCreateSchema, companyPatchSchema, memberSchema, parseBody, tagCreateSchema, tagPatchSchema } from "@/lib/validators";
-import { assertCan, assertCompany, assertCompanyAdmin, audit } from "@/server/access";
+import { companyCreateSchema, companyPatchSchema, parseBody } from "@/lib/validators";
+import { assertCan, assertCompany, audit } from "@/server/access";
+import { deleteIssue } from "@/server/issues";
 
 const companyInclude = {
-  _count: { select: { issues: true, members: true } },
+  createdBy: { select: { id: true, name: true } },
+  _count: { select: { issues: true } },
 } as const;
 
-export async function listCompanies(actor: Actor) {
+export async function listCompanies(query = "") {
+  const q = query.trim();
   const companies = await prisma.company.findMany({
-    where: actor.role === "SUPERADMIN" ? {} : { members: { some: { userId: actor.id } } },
-    include: {
-      ...companyInclude,
-      members: { where: { userId: actor.id }, select: { delegated: true } },
-    },
+    where: q
+      ? {
+          OR: [
+            { name: { contains: q, mode: "insensitive" } },
+            { key: { contains: q, mode: "insensitive" } },
+            { compId: { contains: q, mode: "insensitive" } },
+          ],
+        }
+      : {},
+    include: companyInclude,
     orderBy: { name: "asc" },
   });
-  return companies.map((company) => ({
-    ...serializeCompany(company),
-    delegated: actor.role === "SUPERADMIN" || actor.role === "ADMIN" || company.members.some((member) => member.delegated),
-  }));
+  return companies.map(serializeCompany);
 }
 
-export async function companyContext(actor: Actor) {
-  const companies = await listCompanies(actor);
+export async function companyContext() {
+  const companies = await listCompanies();
   const selected = (await cookies()).get(COMPANY_COOKIE)?.value;
-  const current = companies.find((company) => company.id === selected) || companies[0] || null;
+  if (!selected || selected === "all") return { companies, companyId: "" };
+  const current = companies.find((company) => company.id === selected);
   return { companies, companyId: current?.id || "" };
 }
 
-export async function getCompany(actor: Actor, companyId: string) {
-  await assertCompany(actor, companyId);
+export async function getCompany(companyId: string) {
+  await assertCompany(companyId);
   const company = await prisma.company.findUniqueOrThrow({
     where: { id: companyId },
     include: {
-      members: {
-        include: { user: { select: { id: true, name: true, email: true, role: true, active: true } } },
-        orderBy: { createdAt: "asc" },
+      ...companyInclude,
+      issues: {
+        where: { archivedAt: null },
+        orderBy: { updatedAt: "desc" },
+        take: 20,
+        select: {
+          id: true,
+          number: true,
+          title: true,
+          status: true,
+          priority: true,
+          updatedAt: true,
+          company: { select: { key: true } },
+        },
       },
-      tags: { orderBy: { name: "asc" } },
-      _count: { select: { issues: true, members: true } },
+      shareLinks: {
+        orderBy: { createdAt: "desc" },
+        select: { id: true, permission: true, expiresAt: true, revokedAt: true, createdAt: true, createdBy: { select: { name: true } } },
+      },
     },
+  });
+  const counts = await prisma.issue.groupBy({
+    by: ["status"],
+    where: { companyId, archivedAt: null },
+    _count: true,
   });
   return {
     ...serializeCompany(company),
-    members: company.members.map((member) => ({
-      id: member.user.id,
-      name: member.user.name,
-      email: member.user.email,
-      role: member.user.role,
-      active: member.user.active,
-      delegated: member.delegated,
+    createdBy: company.createdBy,
+    statusCounts: Object.fromEntries(counts.map((row) => [row.status, row._count])),
+    issues: company.issues.map((issue) => ({
+      id: issue.id,
+      key: `${issue.company.key}-${String(issue.number).padStart(4, "0")}`,
+      title: issue.title,
+      status: issue.status,
+      priority: issue.priority,
+      updatedAt: issue.updatedAt.toISOString(),
     })),
-    tags: company.tags.map(serializeTag),
+    shareLinks: company.shareLinks.map((link) => ({
+      id: link.id,
+      permission: link.permission,
+      expiresAt: link.expiresAt?.toISOString() ?? null,
+      revokedAt: link.revokedAt?.toISOString() ?? null,
+      createdAt: link.createdAt.toISOString(),
+      createdBy: link.createdBy?.name || "Removed",
+    })),
   };
 }
 
 export async function createCompany(actor: Actor, body: unknown) {
-  assertCan(actor, "company.create");
+  assertCan(actor, "company.manage");
   const input = parseBody(companyCreateSchema, body);
   const company = await prisma.company.create({
     data: {
+      compId: input.compId,
       name: input.name,
       key: input.key,
+      description: input.description || null,
+      contact: input.contact || null,
       createdById: actor.id,
-      members: { create: { userId: actor.id, delegated: true } },
     },
     include: companyInclude,
   });
@@ -76,8 +111,8 @@ export async function createCompany(actor: Actor, body: unknown) {
 }
 
 export async function updateCompany(actor: Actor, companyId: string, body: unknown) {
-  assertCan(actor, "company.create");
-  const existing = await assertCompany(actor, companyId);
+  assertCan(actor, "company.manage");
+  const existing = await assertCompany(companyId);
   const input = parseBody(companyPatchSchema, body);
   if (input.key && input.key !== existing.key) {
     const issues = await prisma.issue.count({ where: { companyId } });
@@ -85,91 +120,53 @@ export async function updateCompany(actor: Actor, companyId: string, body: unkno
   }
   const company = await prisma.company.update({
     where: { id: companyId },
-    data: { name: input.name, key: input.key },
+    data: {
+      compId: input.compId,
+      name: input.name,
+      key: input.key,
+      description: input.description,
+      contact: input.contact,
+      archivedAt: input.archived == null ? undefined : input.archived ? new Date() : null,
+    },
     include: companyInclude,
   });
+  await audit(actor.id, input.archived ? "company.archive" : "company.update", "company", company.id, company.key);
   return serializeCompany(company);
 }
 
-export async function addMember(actor: Actor, companyId: string, body: unknown) {
-  const input = parseBody(memberSchema, body);
-  if (input.delegated && actor.role !== "SUPERADMIN") throw forbidden();
-  if (actor.role !== "SUPERADMIN") await assertCompanyAdmin(actor, companyId);
-  else await assertCompany(actor, companyId);
-  const user = await prisma.user.findUnique({ where: { id: input.userId } });
-  if (!user?.active) throw new AppError(400, "VALIDATION_ERROR", "That user cannot be added");
-  await prisma.companyMember.upsert({
-    where: { companyId_userId: { companyId, userId: user.id } },
-    update: { delegated: input.delegated ?? undefined },
-    create: { companyId, userId: user.id, delegated: input.delegated === true },
-  });
-  await audit(actor.id, "company.member", "company", companyId, user.email);
-  return getCompany(actor, companyId);
-}
-
-export async function removeMember(actor: Actor, companyId: string, userId: string) {
-  if (actor.role !== "SUPERADMIN") await assertCompanyAdmin(actor, companyId);
-  else await assertCompany(actor, companyId);
-  await prisma.companyMember.deleteMany({ where: { companyId, userId } });
-  await audit(actor.id, "company.member.remove", "company", companyId, userId);
-  return { removed: true };
-}
-
-export async function listTags(actor: Actor, companyId?: string) {
-  return prisma.tag.findMany({
-    where: {
-      ...(companyId ? { companyId } : {}),
-      ...(actor.role === "SUPERADMIN" ? {} : { company: { members: { some: { userId: actor.id } } } }),
-    },
-    include: { company: { select: { id: true, key: true, name: true } } },
-    orderBy: [{ company: { name: "asc" } }, { name: "asc" }],
-  }).then((tags) => tags.map((tag) => ({ ...serializeTag(tag), company: tag.company })));
-}
-
-export async function createTag(actor: Actor, companyId: string, body: unknown) {
-  await assertCompanyAdmin(actor, companyId);
-  const input = parseBody(tagCreateSchema, body);
-  const tag = await prisma.tag.create({ data: { companyId, name: input.name, color: input.color } });
-  return serializeTag(tag);
-}
-
-export async function updateTag(actor: Actor, tagId: string, body: unknown) {
-  const tag = await prisma.tag.findUnique({ where: { id: tagId } });
-  if (!tag) throw new AppError(404, "NOT_FOUND", "Tag not found");
-  await assertCompanyAdmin(actor, tag.companyId);
-  const input = parseBody(tagPatchSchema, body);
-  const updated = await prisma.tag.update({
-    where: { id: tag.id },
-    data: { name: input.name, color: input.color },
-  });
-  return serializeTag(updated);
-}
-
-export async function deleteTag(actor: Actor, tagId: string) {
-  const tag = await prisma.tag.findUnique({ where: { id: tagId } });
-  if (!tag) throw new AppError(404, "NOT_FOUND", "Tag not found");
-  await assertCompanyAdmin(actor, tag.companyId);
-  await prisma.tag.delete({ where: { id: tag.id } });
-  return { deleted: true };
-}
-
-function serializeTag(tag: { id: string; name: string; color: string }) {
-  return { id: tag.id, name: tag.name, color: tag.color };
+export async function deleteCompany(actor: Actor, companyId: string) {
+  assertCan(actor, "company.manage");
+  const company = await assertCompany(companyId);
+  const issues = await prisma.issue.findMany({ where: { companyId }, select: { id: true } });
+  for (const issue of issues) await deleteIssue(actor, issue.id);
+  await prisma.shareLink.deleteMany({ where: { companyId } });
+  await prisma.company.delete({ where: { id: companyId } });
+  await audit(actor.id, "company.delete", "company", companyId, company.key);
+  return { deleted: true, key: company.key };
 }
 
 function serializeCompany(company: {
   id: string;
+  compId: string;
   name: string;
   key: string;
+  description?: string | null;
+  contact?: string | null;
+  archivedAt: Date | null;
   createdAt: Date;
-  _count: { issues: number; members?: number };
+  createdBy?: { id: string; name: string } | null;
+  _count?: { issues: number };
 }) {
   return {
     id: company.id,
+    compId: company.compId,
     name: company.name,
     key: company.key,
+    description: company.description || "",
+    contact: company.contact || "",
+    archivedAt: company.archivedAt?.toISOString() ?? null,
     createdAt: company.createdAt.toISOString(),
-    issueCount: company._count.issues,
-    memberCount: company._count.members ?? 0,
+    createdBy: company.createdBy || null,
+    issueCount: company._count?.issues ?? 0,
   };
 }

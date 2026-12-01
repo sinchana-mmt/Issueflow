@@ -1,6 +1,6 @@
 # IssueFlow
 
-Self-hosted issue tracker. Status, assignee, priority, and new issues change only when a person does it.
+Self-hosted issue manager for one organization and many customer companies. Employees share one login. Customer companies are records, not separate systems.
 
 ## Requirements
 
@@ -40,7 +40,11 @@ Attachments live on the `attachments` volume. Backups live on the `backups` volu
 
 ## Backups
 
-The worker writes a SQL dump and an attachments archive every day at 02:15 UTC, and keeps the latest 7 of each. Run one immediately:
+The worker writes a SQL dump and an attachments archive every day at 02:15 UTC. The copy inside Docker keeps the latest 7 of each. The same files are also copied to `BACKUP_OFFHOST_DIR` (`./offhost-backups` on the host by default), and those copies are not deleted by the 7-day cleanup.
+
+Point `./offhost-backups` in `docker-compose.yml` at a disk or network share that is not this server before you rely on backups for disaster recovery. A folder on the same machine is only a convenience copy.
+
+Run one immediately:
 
 ```powershell
 docker compose exec worker npm run backup

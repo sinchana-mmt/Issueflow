@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
-import { IssueForm } from "@/components/issue-form";
+import { IssueForm } from "@/components/manage";
+import { can } from "@/lib/permissions";
 import { getActor } from "@/lib/session";
-import { companyContext, listTags } from "@/server/companies";
+import { companyContext } from "@/server/companies";
 import { listPeople } from "@/server/users";
 
 export const metadata = { title: "Create issue" };
@@ -9,19 +10,14 @@ export const metadata = { title: "Create issue" };
 export default async function NewIssuePage() {
   const actor = await getActor();
   if (!actor) redirect("/login");
-  const context = await companyContext(actor);
-  const company = context.companies.find((item) => item.id === context.companyId);
-  const [people, tags] = await Promise.all([
-    listPeople(actor),
-    context.companyId ? listTags(actor, context.companyId) : Promise.resolve([]),
-  ]);
+  if (!can(actor, "issue.create")) redirect("/issues");
+  const [context, people] = await Promise.all([companyContext(), listPeople()]);
+  const active = context.companies.filter((company) => !company.archivedAt);
   return (
     <div className="space-y-4">
-      <h2 className="text-2xl font-semibold tracking-tight">Create issue</h2>
-      {company ? (
-        <IssueForm companyId={company.id} companyName={company.name} people={people} tags={tags} />
-      ) : (
-        <p className="text-sm text-muted">Add a company from Team before creating issues.</p>
+      <h2 className="text-xl font-semibold tracking-tight">Create issue</h2>
+      {active.length === 0 ? <p className="text-sm text-muted">Create an active customer company before opening an issue.</p> : (
+        <IssueForm companies={context.companies} people={people} defaultCompanyId={context.companyId} canAssign={can(actor, "issue.assign")} />
       )}
     </div>
   );

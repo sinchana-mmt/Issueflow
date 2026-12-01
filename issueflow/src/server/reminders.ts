@@ -46,7 +46,7 @@ export async function runDueReminders() {
     where: {
       dueDate: { not: null },
       archivedAt: null,
-      status: { not: "DONE" },
+      status: { not: "CLOSED" },
     },
     select: {
       id: true,

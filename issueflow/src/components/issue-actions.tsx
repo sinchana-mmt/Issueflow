@@ -1,0 +1,193 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { ISSUE_STATUSES, PRIORITIES, PRIORITY_LABEL, STATUS_LABEL } from "@/lib/constants";
+import { Button, Field, Input, Select, Textarea } from "@/components/ui";
+import { send } from "@/lib/ui";
+
+type Person = { id: string; name: string };
+
+export function IssueActions({
+  issue,
+  people,
+  canEdit,
+  canStatus,
+  canAssign,
+  canEscalate,
+  canDelete,
+  canComment,
+  canUpload,
+  actorId,
+  canDeleteAny,
+  canDeleteFiles,
+}: {
+  issue: {
+    id: string;
+    title: string;
+    description: string;
+    status: string;
+    priority: string;
+    dueDate: string | null;
+    archivedAt: string | null;
+    updatedAt: string;
+    assignee: Person | null;
+    comments: { id: string; body: string; authorName: string; authorId: string | null; createdAt: string; customer: boolean }[];
+    attachments: { id: string; fileName: string; sizeBytes: number; mimeType: string; uploadedByName: string; uploadedById: string | null; createdAt: string }[];
+  };
+  people: Person[];
+  canEdit: boolean;
+  canStatus: boolean;
+  canAssign: boolean;
+  canEscalate: boolean;
+  canDelete: boolean;
+  canComment: boolean;
+  canUpload: boolean;
+  actorId: string;
+  canDeleteAny: boolean;
+  canDeleteFiles: boolean;
+}) {
+  const router = useRouter();
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  async function run(work: () => Promise<void>, success: string) {
+    setError("");
+    setMessage("");
+    try {
+      await work();
+      setMessage(success);
+      router.refresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Request failed");
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {message ? <p className="text-sm text-ok">{message}</p> : null}
+      <form className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-2" onSubmit={(event) => {
+        event.preventDefault();
+        const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+        void run(() => send(`/api/v1/issues/${issue.id}`, { method: "PATCH", body: JSON.stringify({ ...data, dueDate: data.dueDate || null, updatedAt: issue.updatedAt }) }), "Issue saved.");
+      }}>
+        <div className="md:col-span-2"><Field label="Title"><Input name="title" defaultValue={issue.title} disabled={!canEdit} required /></Field></div>
+        <Field label="Status">
+          <Select name="status" defaultValue={issue.status} disabled={!canStatus}>{ISSUE_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}</Select>
+        </Field>
+        <Field label="Priority">
+          <Select name="priority" defaultValue={issue.priority} disabled={!canStatus}>{PRIORITIES.map((priority) => <option key={priority} value={priority}>{PRIORITY_LABEL[priority]}</option>)}</Select>
+        </Field>
+        <Field label="Due date"><Input name="dueDate" type="date" defaultValue={issue.dueDate || ""} disabled={!canEdit} /></Field>
+        <div className="flex items-end gap-2">
+          {canEdit || canStatus ? <Button type="submit">Save changes</Button> : null}
+          {canDelete ? (
+            <Button type="button" variant="danger" onClick={() => {
+              if (!window.confirm("Delete this issue and its comments, files, and history? This cannot be undone. The issue ID is not reused.")) return;
+              void run(async () => {
+                await send(`/api/v1/issues/${issue.id}`, { method: "DELETE" });
+                router.push("/issues");
+              }, "Issue deleted.");
+            }}>Delete issue</Button>
+          ) : null}
+        </div>
+      </form>
+
+      {canAssign ? (
+        <form className="flex flex-wrap items-end gap-2 rounded-md border border-line bg-panel p-4" onSubmit={(event) => {
+          event.preventDefault();
+          const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+          void run(() => send(`/api/v1/issues/${issue.id}/assign`, { method: "POST", body: JSON.stringify({ assigneeId: data.assigneeId || null }) }), "Assignment saved.");
+        }}>
+          <Field label="Assignee">
+            <Select name="assigneeId" defaultValue={issue.assignee?.id || ""}>
+              <option value="">Unassigned</option>
+              {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+            </Select>
+          </Field>
+          <Button type="submit">Assign</Button>
+        </form>
+      ) : null}
+
+      {canEscalate ? (
+        <form className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-[1fr_2fr_auto]" onSubmit={(event) => {
+          event.preventDefault();
+          const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+          void run(() => send(`/api/v1/issues/${issue.id}/escalate`, { method: "POST", body: JSON.stringify(data) }), "Issue escalated.");
+        }}>
+          <Field label="Escalate to">
+            <Select name="toUserId" required defaultValue="">{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</Select>
+          </Field>
+          <Field label="Reason"><Input name="reason" required /></Field>
+          <Button type="submit">Escalate</Button>
+        </form>
+      ) : null}
+
+      <section className="rounded-md border border-line bg-panel p-4">
+        <h3 className="text-sm font-medium">Comments</h3>
+        <div className="mt-3 space-y-3">
+          {issue.comments.length === 0 ? <p className="text-sm text-faint">No comments yet.</p> : null}
+          {issue.comments.map((comment) => (
+            <article key={comment.id} className="border-t border-line pt-3">
+              <div className="flex items-center justify-between gap-3 text-xs text-faint">
+                <span>{comment.authorName}{comment.customer ? " · customer" : " · staff only"} · {comment.createdAt.slice(0, 16).replace("T", " ")}</span>
+                {comment.authorId === actorId || canDeleteAny ? <button className="text-danger" onClick={() => void run(() => send(`/api/v1/comments/${comment.id}`, { method: "DELETE" }), "Comment deleted.")}>Delete</button> : null}
+              </div>
+              <p className="mt-1 whitespace-pre-wrap text-sm">{comment.body}</p>
+            </article>
+          ))}
+        </div>
+        {canComment && !issue.archivedAt ? (
+          <form className="mt-4 space-y-2" onSubmit={(event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const data = Object.fromEntries(new FormData(form).entries());
+            void run(async () => {
+              await send(`/api/v1/issues/${issue.id}/comments`, { method: "POST", body: JSON.stringify(data) });
+              form.reset();
+            }, "Comment added.");
+          }}>
+            <Textarea name="body" required placeholder="Write a comment" />
+            <Button type="submit">Add comment</Button>
+          </form>
+        ) : null}
+      </section>
+
+      <section className="rounded-md border border-line bg-panel p-4">
+        <h3 className="text-sm font-medium">Attachments</h3>
+        <ul className="mt-3 space-y-2 text-sm">
+          {issue.attachments.length === 0 ? <li className="text-faint">No attachments.</li> : null}
+          {issue.attachments.map((file) => (
+            <li key={file.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
+              <a className="text-accent-2" href={`/api/v1/attachments/${file.id}`}>{file.fileName}</a>
+              <span className="flex items-center gap-3 text-xs text-faint">
+                <span>{file.uploadedByName} · {Math.ceil(file.sizeBytes / 1024)} KB</span>
+                {canDeleteFiles || file.uploadedById === actorId ? (
+                  <button className="text-danger" onClick={() => {
+                    if (!window.confirm(`Delete ${file.fileName}?`)) return;
+                    void run(() => send(`/api/v1/attachments/${file.id}`, { method: "DELETE" }), "File deleted.");
+                  }}>Delete</button>
+                ) : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {canUpload && !issue.archivedAt ? (
+          <form className="mt-4 flex items-center gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const data = new FormData(form);
+            void run(async () => {
+              await send(`/api/v1/issues/${issue.id}/attachments`, { method: "POST", body: data });
+              form.reset();
+            }, "File uploaded.");
+          }}>
+            <Input name="file" type="file" required />
+            <Button type="submit">Upload</Button>
+          </form>
+        ) : null}
+      </section>
+    </div>
+  );
+}
