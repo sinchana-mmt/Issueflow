@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -16,6 +17,7 @@ const schema = z.object({
 export function LoginForm() {
   const router = useRouter();
   const [error, setError] = useState("");
+  const [visible, setVisible] = useState(false);
   const form = useForm({ resolver: zodResolver(schema), defaultValues: { email: "", password: "" } });
 
   return (
@@ -36,7 +38,24 @@ export function LoginForm() {
         <Input type="email" autoComplete="username" {...form.register("email")} />
       </Field>
       <Field label="Password">
-        <Input type="password" autoComplete="current-password" {...form.register("password")} />
+        <div className="relative">
+          <Input
+            type={visible ? "text" : "password"}
+            autoComplete="current-password"
+            className="pr-11"
+            {...form.register("password")}
+          />
+          <button
+            type="button"
+            onClick={() => setVisible((current) => !current)}
+            aria-label={visible ? "Hide password" : "Show password"}
+            aria-pressed={visible}
+            title={visible ? "Hide password" : "Show password"}
+            className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-[10px] text-faint transition hover:text-ink"
+          >
+            {visible ? <EyeOff size={17} /> : <Eye size={17} />}
+          </button>
+        </div>
       </Field>
       {form.formState.errors.email || form.formState.errors.password || error ? (
         <p className="text-sm text-danger">{error || form.formState.errors.email?.message || form.formState.errors.password?.message}</p>

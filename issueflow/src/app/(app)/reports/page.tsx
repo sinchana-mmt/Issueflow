@@ -50,7 +50,7 @@ export default async function ReportsPage() {
         <Table title="By customer company" rows={data.companies.map((row) => [row.name, String(row.count)])} />
         <Table title="Employee workload" rows={data.workload.map((row) => [row.name, String(row.count)])} />
         <Table title="Volume and resolution" rows={data.resolution.map((row) => [row.month, `${row.opened} opened · ${row.closed} closed`])} />
-        <section className="rounded-md border border-line bg-panel p-4 text-sm">
+        <section className="rounded-xl border border-line bg-panel p-4 shadow-card text-sm">
           <h3 className="font-medium">Queues</h3>
           <p className="mt-2 text-muted">Unassigned open issues: {data.unassignedCount}</p>
           <p className="text-muted">Escalated open issues: {data.escalatedCount}</p>
@@ -64,7 +64,7 @@ export default async function ReportsPage() {
 
 function Table({ title, rows }: { title: string; rows: string[][] }) {
   return (
-    <section className="rounded-md border border-line bg-panel p-4">
+    <section className="rounded-xl border border-line bg-panel p-4 shadow-card">
       <h3 className="text-sm font-medium">{title}</h3>
       <div className="mt-3 space-y-1 text-sm">
         {rows.length === 0 ? <p className="text-muted">No rows.</p> : null}

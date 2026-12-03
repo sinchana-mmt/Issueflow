@@ -75,6 +75,7 @@ export async function getIssue(issueId: string) {
       authorId: comment.authorId,
       createdAt: comment.createdAt.toISOString(),
       customer: Boolean(comment.shareLinkId),
+      internal: comment.internal,
     })),
     attachments: issue.attachments.map((file) => ({
       id: file.id,

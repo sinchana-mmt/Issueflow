@@ -8,10 +8,10 @@ export function Button({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "ghost" | "danger" | "subtle" }) {
   const styles = {
-    primary: "bg-accent text-white hover:bg-accent-2",
-    ghost: "border border-line bg-transparent text-ink hover:bg-panel-2",
+    primary: "bg-accent text-on-accent hover:bg-accent-2",
+    ghost: "border border-line bg-panel text-ink hover:bg-panel-2",
     danger: "bg-danger/15 text-danger hover:bg-danger/25",
-    subtle: "bg-panel-2 text-ink hover:bg-line",
+    subtle: "bg-panel-2 text-ink hover:bg-line-strong",
   }[variant];
   return (
     <button

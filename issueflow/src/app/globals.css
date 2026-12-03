@@ -1,20 +1,109 @@
 @import "tailwindcss";
 
-@theme {
+/* Dark mode is driven by a class on <html>, set before paint in layout.tsx. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+  DigiTrail palette. Light values are sampled from the DigiTrail product UI:
+  cream rail and table headers #F1E9DC, white cards, bronze accent #C09352.
+  Dark is a selected warm counterpart, not an inverted flip.
+*/
+:root {
+  color-scheme: light;
+
+  --canvas: #f8f7f5;
+  --sidebar: #f1e9dc;
+  --sidebar-active: #e3d5bd;
+  --panel: #ffffff;
+  --panel-2: #f6f1e8;
+  --line: #e7e2d8;
+  --line-strong: #d8cfbf;
+  --ink: #241d15;
+  --muted: #6f6557;
+  --faint: #9a9081;
+
+  --accent: #976722;
+  --accent-2: #845818;
+  --accent-soft: #f1e9dc;
+  --on-accent: #ffffff;
+
+  --ok: #0a7d5a;
+  --warn: #b26a00;
+  --danger: #c32b45;
+  --on-danger: #ffffff;
+
+  /* Issue-status chart steps. Validated against #ffffff: lightness band,
+     chroma floor, CVD separation and normal-vision floor all pass. */
+  --chart-open: #be8c3f;
+  --chart-pending: #f28fa8;
+  --chart-progress: #7c4de0;
+  --chart-closed: #0a7d5a;
+
+  --card-shadow: 0 1px 2px rgb(36 29 21 / 0.06), 0 1px 3px rgb(36 29 21 / 0.04);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --canvas: #15110d;
+  --sidebar: #272016;
+  --sidebar-active: #3a2f20;
+  --panel: #1e1813;
+  --panel-2: #2a221a;
+  --line: #352b21;
+  --line-strong: #473a2c;
+  --ink: #f4efe6;
+  --muted: #b3a492;
+  --faint: #8a7c6b;
+
+  --accent: #d2a05a;
+  --accent-2: #e5b878;
+  --accent-soft: #2e251a;
+  --on-accent: #1a140e;
+
+  --ok: #35b98b;
+  --warn: #e0a33f;
+  --danger: #f0697f;
+  --on-danger: #2a0f14;
+
+  /* Dark steps chosen in the dark lightness band and validated against the
+     #1e1813 panel surface. Not a flip of the light steps. */
+  --chart-open: #c48c2f;
+  --chart-pending: #e76690;
+  --chart-progress: #a373e2;
+  --chart-closed: #008348;
+
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.35);
+}
+
+@theme inline {
   --font-sans: var(--font-inter), "Inter", ui-sans-serif, system-ui, sans-serif;
-  --color-canvas: #0c0e12;
-  --color-sidebar: #12141a;
-  --color-panel: #171a21;
-  --color-panel-2: #222733;
-  --color-line: #2c313c;
-  --color-ink: #eceef3;
-  --color-muted: #9aa3b5;
-  --color-faint: #6d7688;
-  --color-accent: #6366f1;
-  --color-accent-2: #818cf8;
-  --color-ok: #3dd68c;
-  --color-warn: #f5b942;
-  --color-danger: #f07178;
+
+  --color-canvas: var(--canvas);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-panel: var(--panel);
+  --color-panel-2: var(--panel-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --color-on-danger: var(--on-danger);
+
+  --shadow-card: var(--card-shadow);
+
+  --color-chart-open: var(--chart-open);
+  --color-chart-pending: var(--chart-pending);
+  --color-chart-progress: var(--chart-progress);
+  --color-chart-closed: var(--chart-closed);
 }
 
 html,
@@ -23,13 +112,13 @@ body {
 }
 
 body {
-  background: var(--color-canvas);
-  color: var(--color-ink);
+  background: var(--canvas);
+  color: var(--ink);
   font-family: var(--font-sans);
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -66,37 +155,38 @@ body {
 }
 
 .markdown a {
-  color: var(--color-accent-2);
+  color: var(--accent-2);
   text-decoration: underline;
 }
 
 .markdown code {
   border-radius: 0.35rem;
-  background: #10131a;
+  background: var(--panel-2);
   padding: 0.1rem 0.3rem;
 }
 
 .markdown pre {
   overflow: auto;
   border-radius: 0.7rem;
-  background: #10131a;
+  background: var(--panel-2);
   padding: 0.8rem;
 }
 
 .markdown blockquote {
-  border-left: 2px solid var(--color-line);
+  border-left: 2px solid var(--line-strong);
   padding-left: 0.8rem;
-  color: var(--color-muted);
+  color: var(--muted);
 }
 
 .markdown input[type="checkbox"] {
   margin-right: 0.4rem;
 }
 
+/* DigiTrail tables: warm cream header band, hairline rows. */
 table thead th {
   letter-spacing: 0.04em;
 }
 
 table tbody tr:hover {
-  background: color-mix(in srgb, var(--color-panel) 80%, transparent);
+  background: color-mix(in srgb, var(--panel-2) 70%, transparent);
 }

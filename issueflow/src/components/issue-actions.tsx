@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ISSUE_STATUSES, PRIORITIES, PRIORITY_LABEL, STATUS_LABEL } from "@/lib/constants";
-import { Button, Field, Input, Select, Textarea } from "@/components/ui";
+import { Eye, Lock } from "lucide-react";
+import { Badge, Button, Field, Input, Select, Textarea } from "@/components/ui";
 import { send } from "@/lib/ui";
 
 type Person = { id: string; name: string };
@@ -32,7 +33,7 @@ export function IssueActions({
     archivedAt: string | null;
     updatedAt: string;
     assignee: Person | null;
-    comments: { id: string; body: string; authorName: string; authorId: string | null; createdAt: string; customer: boolean }[];
+    comments: { id: string; body: string; authorName: string; authorId: string | null; createdAt: string; customer: boolean; internal: boolean }[];
     attachments: { id: string; fileName: string; sizeBytes: number; mimeType: string; uploadedByName: string; uploadedById: string | null; createdAt: string }[];
   };
   people: Person[];
@@ -50,6 +51,7 @@ export function IssueActions({
   const router = useRouter();
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [shared, setShared] = useState(false);
 
   async function run(work: () => Promise<void>, success: string) {
     setError("");
@@ -67,7 +69,7 @@ export function IssueActions({
     <div className="space-y-4">
       {error ? <p className="text-sm text-danger">{error}</p> : null}
       {message ? <p className="text-sm text-ok">{message}</p> : null}
-      <form className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-2" onSubmit={(event) => {
+      <form className="grid gap-3 rounded-xl border border-line bg-panel p-4 shadow-card md:grid-cols-2" onSubmit={(event) => {
         event.preventDefault();
         const data = Object.fromEntries(new FormData(event.currentTarget).entries());
         void run(() => send(`/api/v1/issues/${issue.id}`, { method: "PATCH", body: JSON.stringify({ ...data, dueDate: data.dueDate || null, updatedAt: issue.updatedAt }) }), "Issue saved.");
@@ -95,7 +97,7 @@ export function IssueActions({
       </form>
 
       {canAssign ? (
-        <form className="flex flex-wrap items-end gap-2 rounded-md border border-line bg-panel p-4" onSubmit={(event) => {
+        <form className="flex flex-wrap items-end gap-2 rounded-xl border border-line bg-panel p-4 shadow-card" onSubmit={(event) => {
           event.preventDefault();
           const data = Object.fromEntries(new FormData(event.currentTarget).entries());
           void run(() => send(`/api/v1/issues/${issue.id}/assign`, { method: "POST", body: JSON.stringify({ assigneeId: data.assigneeId || null }) }), "Assignment saved.");
@@ -111,7 +113,7 @@ export function IssueActions({
       ) : null}
 
       {canEscalate ? (
-        <form className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-[1fr_2fr_auto]" onSubmit={(event) => {
+        <form className="grid gap-3 rounded-xl border border-line bg-panel p-4 shadow-card md:grid-cols-[1fr_2fr_auto]" onSubmit={(event) => {
           event.preventDefault();
           const data = Object.fromEntries(new FormData(event.currentTarget).entries());
           void run(() => send(`/api/v1/issues/${issue.id}/escalate`, { method: "POST", body: JSON.stringify(data) }), "Issue escalated.");
@@ -124,14 +126,23 @@ export function IssueActions({
         </form>
       ) : null}
 
-      <section className="rounded-md border border-line bg-panel p-4">
+      <section className="rounded-xl border border-line bg-panel p-4 shadow-card">
         <h3 className="text-sm font-medium">Comments</h3>
         <div className="mt-3 space-y-3">
           {issue.comments.length === 0 ? <p className="text-sm text-faint">No comments yet.</p> : null}
           {issue.comments.map((comment) => (
             <article key={comment.id} className="border-t border-line pt-3">
               <div className="flex items-center justify-between gap-3 text-xs text-faint">
-                <span>{comment.authorName}{comment.customer ? " · customer" : " · staff only"} · {comment.createdAt.slice(0, 16).replace("T", " ")}</span>
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>{comment.authorName} · {comment.createdAt.slice(0, 16).replace("T", " ")}</span>
+                  {comment.customer ? (
+                    <Badge tone="medium">From customer</Badge>
+                  ) : comment.internal ? (
+                    <Badge tone="neutral"><Lock size={11} className="mr-1" /> Staff only</Badge>
+                  ) : (
+                    <Badge tone="ok"><Eye size={11} className="mr-1" /> Shared with customer</Badge>
+                  )}
+                </span>
                 {comment.authorId === actorId || canDeleteAny ? <button className="text-danger" onClick={() => void run(() => send(`/api/v1/comments/${comment.id}`, { method: "DELETE" }), "Comment deleted.")}>Delete</button> : null}
               </div>
               <p className="mt-1 whitespace-pre-wrap text-sm">{comment.body}</p>
@@ -142,19 +153,40 @@ export function IssueActions({
           <form className="mt-4 space-y-2" onSubmit={(event) => {
             event.preventDefault();
             const form = event.currentTarget;
-            const data = Object.fromEntries(new FormData(form).entries());
+            const data = new FormData(form);
             void run(async () => {
-              await send(`/api/v1/issues/${issue.id}/comments`, { method: "POST", body: JSON.stringify(data) });
+              await send(`/api/v1/issues/${issue.id}/comments`, {
+                method: "POST",
+                body: JSON.stringify({ body: data.get("body"), internal: !shared }),
+              });
               form.reset();
-            }, "Comment added.");
+              setShared(false);
+            }, shared ? "Reply sent to the customer." : "Comment added.");
           }}>
-            <Textarea name="body" required placeholder="Write a comment" />
-            <Button type="submit">Add comment</Button>
+            <Textarea name="body" required placeholder={shared ? "Write a reply the customer will see" : "Write a staff-only comment"} />
+            <label className="flex items-start gap-2 text-sm text-muted">
+              <input
+                type="checkbox"
+                name="shared"
+                checked={shared}
+                onChange={(event) => setShared(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-accent"
+              />
+              <span>
+                Share this reply with the customer
+                <span className="block text-xs text-faint">
+                  {shared
+                    ? "Anyone holding a share link for this company will see it."
+                    : "Leave unchecked to keep it staff-only."}
+                </span>
+              </span>
+            </label>
+            <Button type="submit">{shared ? "Send reply to customer" : "Add comment"}</Button>
           </form>
         ) : null}
       </section>
 
-      <section className="rounded-md border border-line bg-panel p-4">
+      <section className="rounded-xl border border-line bg-panel p-4 shadow-card">
         <h3 className="text-sm font-medium">Attachments</h3>
         <ul className="mt-3 space-y-2 text-sm">
           {issue.attachments.length === 0 ? <li className="text-faint">No attachments.</li> : null}

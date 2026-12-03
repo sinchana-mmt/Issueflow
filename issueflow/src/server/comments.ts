@@ -13,8 +13,11 @@ export async function addComment(actor: Actor, issueId: string, body: unknown) {
   if (issue.archivedAt) throw new AppError(400, "VALIDATION_ERROR", "Archived issues do not accept comments");
   const input = parseBody(commentSchema, body);
   const key = formatIssueKey(issue.company.key, issue.number);
+  // Staff comments are staff-only unless the author chose to share the reply with
+  // the customer. A shared reply is what a customer sees through a share link.
+  const internal = input.internal !== false;
   await prisma.$transaction(async (tx) => {
-    await tx.comment.create({ data: { issueId: issue.id, authorId: actor.id, authorName: actor.name, body: input.body, internal: true } });
+    await tx.comment.create({ data: { issueId: issue.id, authorId: actor.id, authorName: actor.name, body: input.body, internal } });
     await writeActivity(tx, { issueId: issue.id, actorId: actor.id, actorName: actor.name, action: "COMMENT_ADDED", newValue: input.body });
     await notifyParticipants(tx, issue, actor.id, { type: "COMMENT", title: `${actor.name} commented on ${key}`, body: input.body });
     const names = mentionedNames(input.body);

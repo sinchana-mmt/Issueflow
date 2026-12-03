@@ -94,6 +94,9 @@ export const escalateSchema = z.object({
 export const commentSchema = z.object({
   body: z.string().trim().min(1).max(20_000),
   authorName: z.string().trim().min(1).max(80).optional(),
+  // true keeps the comment staff-only. false shares it with the customer on the
+  // company's share links. Staff comments default to staff-only.
+  internal: z.boolean().optional(),
 });
 
 export const filterSchema = z.object({

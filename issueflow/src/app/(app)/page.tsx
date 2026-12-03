@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getActor } from "@/lib/session";
 import { companyContext } from "@/server/companies";
 import { getDashboard } from "@/server/dashboard";
+import { StatusPie } from "@/components/status-pie";
 import { PRIORITY_LABEL, STATUS_LABEL } from "@/lib/constants";
 
 export const metadata = { title: "Dashboard" };
@@ -13,12 +14,14 @@ export default async function DashboardPage() {
   const context = await companyContext();
   const data = await getDashboard(actor, context.companyId || undefined);
   const company = context.companies.find((item) => item.id === context.companyId);
-  const cards = [
-    ["Total Issues", data.counts.total],
-    ["Open Issues", data.counts.open],
-    ["Pending Issues", data.counts.pending],
-    ["In Progress Issues", data.counts.inProgress],
-    ["Closed Issues", data.counts.closed],
+  // The swatch on each tile is the same colour that status gets in the pie, so
+  // colour stays tied to the status and not to the tile's position.
+  const cards: { label: string; value: number; swatch?: string }[] = [
+    { label: "Total Issues", value: data.counts.total },
+    { label: "Open Issues", value: data.counts.open, swatch: "var(--chart-open)" },
+    { label: "Pending Issues", value: data.counts.pending, swatch: "var(--chart-pending)" },
+    { label: "In Progress Issues", value: data.counts.inProgress, swatch: "var(--chart-progress)" },
+    { label: "Closed Issues", value: data.counts.closed, swatch: "var(--chart-closed)" },
   ];
   return (
     <div className="space-y-6">
@@ -27,22 +30,27 @@ export default async function DashboardPage() {
         <p className="text-sm text-muted">{company ? company.name : "All customer companies"}.</p>
       </div>
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        {cards.map(([label, value]) => (
-          <div key={String(label)} className="rounded-xl border border-line bg-panel px-4 py-4 shadow-[inset_0_2px_0_0_var(--color-accent)]">
-            <div className="text-xs uppercase tracking-wide text-faint">{label}</div>
-            <div className="mt-2 text-3xl font-semibold tabular-nums">{value}</div>
+        {cards.map((card) => (
+          <div key={card.label} className="rounded-xl border border-line bg-panel px-4 py-4 shadow-card">
+            <div className="flex items-center gap-2">
+              {card.swatch ? (
+                <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: card.swatch }} aria-hidden />
+              ) : null}
+              <div className="text-xs font-medium uppercase tracking-wide text-muted">{card.label}</div>
+            </div>
+            <div className="mt-2 text-3xl font-semibold tabular-nums">{card.value}</div>
           </div>
         ))}
       </section>
       <section className="grid gap-4 lg:grid-cols-3">
-        <Bars title="Status" rows={data.status.map((row) => ({ label: STATUS_LABEL[row.status], count: row.count }))} />
+        <StatusPie slices={data.status} />
         <Bars title="Priority" rows={data.priority.map((row) => ({ label: PRIORITY_LABEL[row.priority], count: row.count }))} />
         <Bars title="Customer companies" rows={data.companies.map((row) => ({ label: row.name, count: row.count }))} />
       </section>
       <section className="grid gap-4 lg:grid-cols-2">
         <IssueList title="Recent issues" empty="No issues yet." rows={data.recent} />
-        <div className="rounded-md border border-line bg-panel p-4">
-          <h3 className="text-sm font-medium">Recent activity</h3>
+        <div className="rounded-xl border border-line bg-panel p-4 shadow-card">
+          <h3 className="text-sm font-semibold">Recent activity</h3>
           <div className="mt-3 space-y-2">
             {data.activity.length === 0 ? <p className="text-sm text-faint">No activity yet.</p> : null}
             {data.activity.map((entry) => (
@@ -65,8 +73,8 @@ export default async function DashboardPage() {
 function Bars({ title, rows }: { title: string; rows: { label: string; count: number }[] }) {
   const max = Math.max(1, ...rows.map((row) => row.count));
   return (
-    <div className="rounded-md border border-line bg-panel p-4">
-      <h3 className="text-sm font-medium">{title}</h3>
+    <div className="rounded-xl border border-line bg-panel p-4 shadow-card">
+      <h3 className="text-sm font-semibold">{title}</h3>
       <div className="mt-3 space-y-2">
         {rows.length === 0 ? <p className="text-sm text-faint">No data.</p> : null}
         {rows.map((row) => (
@@ -85,8 +93,8 @@ function Bars({ title, rows }: { title: string; rows: { label: string; count: nu
 
 function IssueList({ title, empty, rows }: { title: string; empty: string; rows: { id: string; key: string; title: string; status: string }[] }) {
   return (
-    <div className="rounded-md border border-line bg-panel p-4">
-      <h3 className="text-sm font-medium">{title}</h3>
+    <div className="rounded-xl border border-line bg-panel p-4 shadow-card">
+      <h3 className="text-sm font-semibold">{title}</h3>
       <div className="mt-3 space-y-1">
         {rows.length === 0 ? <p className="text-sm text-faint">{empty}</p> : null}
         {rows.map((row) => (

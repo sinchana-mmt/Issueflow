@@ -19,7 +19,7 @@ export default async function NotificationsPage() {
       <div className="space-y-2">
         {data.notifications.length === 0 ? <p className="text-sm text-muted">You are caught up.</p> : null}
         {data.notifications.map((note) => (
-          <article key={note.id} className="rounded-2xl border border-line bg-panel p-4">
+          <article key={note.id} className="rounded-2xl border border-line bg-panel p-4 shadow-card">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-sm font-medium">{note.title}</h3>

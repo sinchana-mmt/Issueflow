@@ -20,12 +20,12 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
       </div>
       <form className="flex gap-2" action="/companies">
         <input name="q" defaultValue={q || ""} placeholder="Search name, code, or Comp ID" className="h-10 w-full max-w-md rounded-md border border-line bg-panel px-3 text-sm" />
-        <button className="h-10 rounded-md bg-accent px-3 text-sm text-white" type="submit">Search</button>
+        <button className="h-10 rounded-md bg-accent px-3 text-sm text-on-accent" type="submit">Search</button>
       </form>
       {can(actor, "company.manage") ? <CompanyForm /> : null}
-      <div className="overflow-x-auto rounded-md border border-line">
+      <div className="overflow-x-auto rounded-xl border border-line bg-panel shadow-card">
         <table className="w-full text-left text-sm">
-          <thead className="bg-panel text-xs uppercase text-faint">
+          <thead className="bg-sidebar text-xs uppercase tracking-wide text-muted">
             <tr>
               <th className="px-3 py-2">Comp ID</th>
               <th className="px-3 py-2">Company</th>

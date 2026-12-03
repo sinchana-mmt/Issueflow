@@ -96,7 +96,7 @@ export function MarkdownField({ name }: { name: string }) {
 export function DescriptionEditor({ issueId, html }: { issueId: string; html: string }) {
   const router = useRouter();
   return (
-    <div className="rounded-md border border-line bg-panel p-4">
+    <div className="rounded-xl border border-line bg-panel p-4 shadow-card">
       <MarkdownEditor
         html={html}
         onSave={async (markdown) => {

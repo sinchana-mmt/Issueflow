@@ -42,3 +42,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local-only compose overrides (ports, dev tweaks)
+docker-compose.override.yml

@@ -14,7 +14,7 @@ export default async function ShareHome({ params }: { params: Promise<{ token: s
         <p className="text-xs uppercase tracking-[0.14em] text-faint">IssueFlow</p>
         <h1 className="mt-2 text-xl font-semibold">{data.company.name}</h1>
         <p className="mb-4 text-sm text-muted">Issues for this company only.</p>
-        <div className="rounded-md border border-line">
+        <div className="overflow-hidden rounded-xl border border-line bg-panel shadow-card">
           {data.issues.length === 0 ? <p className="p-4 text-sm text-muted">No issues yet.</p> : null}
           {data.issues.map((issue) => (
             <Link key={issue.id} href={`/share/${token}/issues/${issue.id}`} className="grid grid-cols-[110px_1fr_auto] gap-3 border-t border-line px-3 py-3 text-sm first:border-t-0">

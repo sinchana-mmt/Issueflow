@@ -20,9 +20,9 @@ export default async function AuditPage() {
         <h2 className="text-xl font-semibold">Audit history</h2>
         <p className="text-sm text-muted">Administrative changes. Issue activity stays on each issue.</p>
       </div>
-      <div className="overflow-x-auto rounded-md border border-line">
+      <div className="overflow-x-auto rounded-xl border border-line bg-panel shadow-card">
         <table className="w-full text-left text-sm">
-          <thead className="bg-panel text-xs uppercase text-faint">
+          <thead className="bg-sidebar text-xs uppercase tracking-wide text-muted">
             <tr>
               <th className="px-3 py-2">When</th>
               <th className="px-3 py-2">Actor</th>

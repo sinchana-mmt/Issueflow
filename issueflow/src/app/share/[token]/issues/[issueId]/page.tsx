@@ -11,27 +11,35 @@ export default async function SharedIssuePage({ params }: { params: Promise<{ to
     const data = await shareIssue(token, issueId);
     const html = renderMarkdown(data.issue.description);
     return (
-      <main className="mx-auto min-h-screen max-w-3xl space-y-4 px-4 py-8">
+      <main className="mx-auto min-h-screen max-w-3xl space-y-4 bg-canvas px-4 py-8">
         <Link href={`/share/${token}`} className="text-sm text-accent-2">All {data.company.name} issues</Link>
         <div>
           <p className="font-mono text-xs text-accent-2">{data.issue.key}</p>
           <h1 className="text-xl font-semibold">{data.issue.title}</h1>
           <p className="text-sm text-muted">{STATUS_LABEL[data.issue.status]} · {PRIORITY_LABEL[data.issue.priority]} · {data.issue.assignee}</p>
         </div>
-        <article className="rounded-md border border-line bg-panel p-4 text-sm" dangerouslySetInnerHTML={{ __html: html || "<p>No description.</p>" }} />
-        <section className="rounded-md border border-line bg-panel p-4">
+        <article className="markdown rounded-xl border border-line bg-panel p-4 text-sm shadow-card" dangerouslySetInnerHTML={{ __html: html || "<p>No description.</p>" }} />
+        <section className="rounded-xl border border-line bg-panel p-4 shadow-card">
           <h2 className="text-sm font-medium">Comments</h2>
           <div className="mt-3 space-y-3">
             {data.issue.comments.length === 0 ? <p className="text-sm text-faint">No comments.</p> : null}
             {data.issue.comments.map((comment) => (
-              <article key={comment.id}>
-                <p className="text-xs text-faint">{comment.authorName} · {comment.createdAt.slice(0, 16).replace("T", " ")}</p>
-                <p className="whitespace-pre-wrap text-sm">{comment.body}</p>
+              <article
+                key={comment.id}
+                className={comment.fromTeam ? "rounded-lg border border-accent/30 bg-accent/5 p-3" : "rounded-lg border border-line p-3"}
+              >
+                <p className="text-xs text-faint">
+                  {comment.authorName}
+                  {comment.fromTeam ? " · Support team" : ""}
+                  {" · "}
+                  {comment.createdAt.slice(0, 16).replace("T", " ")}
+                </p>
+                <p className="mt-1 whitespace-pre-wrap text-sm">{comment.body}</p>
               </article>
             ))}
           </div>
         </section>
-        <section className="rounded-md border border-line bg-panel p-4">
+        <section className="rounded-xl border border-line bg-panel p-4 shadow-card">
           <h2 className="text-sm font-medium">Attachments</h2>
           <ul className="mt-3 space-y-2 text-sm">
             {data.issue.attachments.length === 0 ? <li className="text-faint">No attachments.</li> : null}

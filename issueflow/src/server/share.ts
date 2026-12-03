@@ -93,7 +93,14 @@ export async function shareIssue(token: string, issueId: string) {
       priority: issue.priority,
       assignee: issue.assignee?.name || "Unassigned",
       updatedAt: issue.updatedAt.toISOString(),
-      comments: issue.comments.map((comment) => ({ id: comment.id, authorName: comment.authorName, body: comment.body, createdAt: comment.createdAt.toISOString() })),
+      comments: issue.comments.map((comment) => ({
+        id: comment.id,
+        authorName: comment.authorName,
+        body: comment.body,
+        createdAt: comment.createdAt.toISOString(),
+        // A reply written by the team, as opposed to a comment the customer sent in.
+        fromTeam: !comment.shareLinkId,
+      })),
       attachments: issue.attachments.map((file) => ({ id: file.id, fileName: file.fileName, sizeBytes: file.sizeBytes, mimeType: file.mimeType, uploadedByName: file.uploadedByName, createdAt: file.createdAt.toISOString() })),
     },
   };

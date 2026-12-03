@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { IssueRowActions } from "@/components/issue-row-actions";
 import { SelectedExport } from "@/components/selected-export";
 import { PriorityBadge, StatusBadge } from "@/components/ui";
 import { ISSUE_STATUSES, PRIORITIES, PRIORITY_LABEL, STATUS_LABEL } from "@/lib/constants";
@@ -20,6 +21,7 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
   const query = parseIssueQuery(params, { companyId: context.companyId || undefined });
   const [result, people] = await Promise.all([listIssues(actor, query), listPeople()]);
   const pages = Math.max(1, Math.ceil(result.total / result.pageSize));
+  const canDeleteIssues = can(actor, "issue.archive");
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -39,7 +41,7 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
           ) : null}
         </div>
       </div>
-      <form className="grid gap-2 rounded-md border border-line bg-panel p-3 md:grid-cols-4" action="/issues">
+      <form className="grid gap-2 rounded-xl border border-line bg-panel p-3 shadow-card md:grid-cols-4" action="/issues">
         <input name="q" defaultValue={query.q || ""} placeholder="Search id, title, company, people" className="h-10 rounded-md border border-line bg-canvas px-3 text-sm md:col-span-2" />
         <select name="companyId" defaultValue={query.companyId || "all"} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
           <option value="all">All companies</option>
@@ -81,11 +83,11 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
           <option value="archived">Archived</option>
           <option value="all">All</option>
         </select>
-        <button className="h-10 rounded-md bg-accent px-3 text-sm font-medium text-white" type="submit">Apply</button>
+        <button className="h-10 rounded-md bg-accent px-3 text-sm font-medium text-on-accent" type="submit">Apply</button>
       </form>
-      <div className="overflow-x-auto rounded-md border border-line">
+      <div className="overflow-x-auto rounded-xl border border-line bg-panel shadow-card">
         <table className="w-full min-w-[760px] text-left text-sm">
-          <thead className="bg-panel text-xs uppercase text-faint">
+          <thead className="bg-sidebar text-xs uppercase tracking-wide text-muted">
             <tr>
               <th className="px-3 py-2"><span className="sr-only">Select</span></th>
               <th className="px-3 py-2">Issue</th>
@@ -94,14 +96,15 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
               <th className="px-3 py-2">Priority</th>
               <th className="px-3 py-2">Assignee</th>
               <th className="px-3 py-2">Updated</th>
+              <th className="px-3 py-2 text-right">Actions</th>
             </tr>
           </thead>
           <tbody>
             {result.issues.length === 0 ? (
-              <tr><td className="px-3 py-6 text-muted" colSpan={7}>No issues match these filters.</td></tr>
+              <tr><td className="px-3 py-6 text-muted" colSpan={8}>No issues match these filters.</td></tr>
             ) : null}
             {result.issues.map((issue) => (
-              <tr key={issue.id} className="border-t border-line hover:bg-panel/70">
+              <tr key={issue.id} className="border-t border-line">
                 <td className="px-3 py-3"><input data-issue-select type="checkbox" value={issue.id} aria-label={`Select ${issue.key}`} /></td>
                 <td className="px-3 py-3">
                   <Link href={`/issues/${issue.id}`} className="font-mono text-xs text-accent-2">{issue.key}</Link>
@@ -112,6 +115,14 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
                 <td className="px-3 py-3"><PriorityBadge priority={issue.priority} /></td>
                 <td className="px-3 py-3">{issue.assignee?.name || "Unassigned"}</td>
                 <td className="px-3 py-3 text-muted">{issue.updatedAt.slice(0, 10)}</td>
+                <td className="px-3 py-3">
+                  <IssueRowActions
+                    issueId={issue.id}
+                    issueKey={issue.key}
+                    title={issue.title}
+                    canDelete={canDeleteIssues}
+                  />
+                </td>
               </tr>
             ))}
           </tbody>

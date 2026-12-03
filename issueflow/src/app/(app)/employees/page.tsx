@@ -20,9 +20,9 @@ export default async function EmployeesPage() {
         <p className="text-sm text-muted">Internal staff share this login. Customer companies do not get accounts here.</p>
       </div>
       {can(actor, "user.manage") ? <EmployeeForm roles={roles} /> : null}
-      <div className="overflow-x-auto rounded-md border border-line">
+      <div className="overflow-x-auto rounded-xl border border-line bg-panel shadow-card">
         <table className="w-full text-left text-sm">
-          <thead className="bg-panel text-xs uppercase text-faint">
+          <thead className="bg-sidebar text-xs uppercase tracking-wide text-muted">
             <tr>
               <th className="px-3 py-2">Name</th>
               <th className="px-3 py-2">Email</th>

@@ -44,7 +44,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
         <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
           <div className="space-y-4">
             {canEditIssue(actor, issue) ? <DescriptionEditor issueId={issue.id} html={descriptionHtml} /> : (
-              <article className="rounded-md border border-line bg-panel p-4 text-sm" dangerouslySetInnerHTML={{ __html: descriptionHtml || "<p class='text-faint'>No description.</p>" }} />
+              <article className="markdown rounded-xl border border-line bg-panel p-4 text-sm shadow-card" dangerouslySetInnerHTML={{ __html: descriptionHtml || "<p class='text-faint'>No description.</p>" }} />
             )}
             <IssueActions
               issue={issue}
@@ -62,7 +62,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
             />
           </div>
           <aside className="space-y-4">
-            <section className="rounded-md border border-line bg-panel p-4 text-sm">
+            <section className="rounded-xl border border-line bg-panel p-4 shadow-card text-sm">
               <h3 className="font-medium">Details</h3>
               <dl className="mt-3 space-y-2 text-muted">
                 <div>Reporter: {issue.reporter.name}</div>
@@ -86,7 +86,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
 
 function History({ title, empty, rows }: { title: string; empty: string; rows: string[] }) {
   return (
-    <section className="rounded-md border border-line bg-panel p-4">
+    <section className="rounded-xl border border-line bg-panel p-4 shadow-card">
       <h3 className="text-sm font-medium">{title}</h3>
       <div className="mt-3 space-y-2 text-xs text-muted">
         {rows.length === 0 ? <p>{empty}</p> : rows.map((row) => <p key={row}>{row}</p>)}

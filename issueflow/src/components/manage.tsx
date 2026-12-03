@@ -28,7 +28,7 @@ export function CompanyForm() {
   const { error, message, setMessage, run } = useRefresh();
   return (
     <form
-      className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-2"
+      className="grid gap-3 rounded-xl border border-line bg-panel p-4 shadow-card md:grid-cols-2"
       onSubmit={(event) => {
         event.preventDefault();
         const form = event.currentTarget;
@@ -57,7 +57,7 @@ export function CompanyEditor({ company }: { company: { id: string; compId: stri
   const { error, message, setMessage, run } = useRefresh();
   return (
     <form
-      className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-2"
+      className="grid gap-3 rounded-xl border border-line bg-panel p-4 shadow-card md:grid-cols-2"
       onSubmit={(event) => {
         event.preventDefault();
         const data = Object.fromEntries(new FormData(event.currentTarget).entries());
@@ -92,7 +92,7 @@ export function EmployeeForm({ roles }: { roles: Role[] }) {
   const { error, message, setMessage, run } = useRefresh();
   return (
     <form
-      className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-2"
+      className="grid gap-3 rounded-xl border border-line bg-panel p-4 shadow-card md:grid-cols-2"
       onSubmit={(event) => {
         event.preventDefault();
         const form = event.currentTarget;
@@ -122,7 +122,7 @@ export function EmployeeEditor({ user, roles, canDelete }: { user: { id: string;
   const { error, message, setMessage, run } = useRefresh();
   return (
     <form
-      className="grid max-w-xl gap-3 rounded-md border border-line bg-panel p-4"
+      className="grid max-w-xl gap-3 rounded-xl border border-line bg-panel p-4 shadow-card"
       onSubmit={(event) => {
         event.preventDefault();
         const data = Object.fromEntries(new FormData(event.currentTarget).entries());
@@ -160,7 +160,7 @@ export function ShareForm({ companyId }: { companyId: string }) {
   const [token, setToken] = useState("");
   return (
     <form
-      className="grid gap-3 rounded-md border border-line bg-panel p-4 md:grid-cols-2"
+      className="grid gap-3 rounded-xl border border-line bg-panel p-4 shadow-card md:grid-cols-2"
       onSubmit={(event) => {
         event.preventDefault();
         const data = Object.fromEntries(new FormData(event.currentTarget).entries());
@@ -282,7 +282,7 @@ export function IssueForm({
   const active = companies.filter((company) => !company.archivedAt);
   return (
     <form
-      className="grid max-w-3xl gap-3 rounded-md border border-line bg-panel p-4"
+      className="grid max-w-3xl gap-3 rounded-xl border border-line bg-panel p-4 shadow-card"
       onSubmit={async (event) => {
         event.preventDefault();
         setError("");
