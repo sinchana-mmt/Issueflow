@@ -14,6 +14,7 @@ export type Action =
   | "user.manage"
   | "user.role"
   | "issue.create"
+  | "issue.import"
   | "issue.update"
   | "issue.assign"
   | "issue.escalate"
@@ -46,6 +47,7 @@ const admin = new Set<Action>([
   "company.manage",
   "company.access.manage",
   "user.manage",
+  "issue.import",
   "issue.assign",
   "issue.archive",
   "comment.delete",

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ImportIssues } from "@/components/import-issues";
 import { IssueRowActions } from "@/components/issue-row-actions";
 import { SelectedExport } from "@/components/selected-export";
 import { PriorityBadge, StatusBadge } from "@/components/ui";
@@ -41,6 +42,12 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
           ) : null}
         </div>
       </div>
+      {can(actor, "issue.import") && context.companies.some((company) => !company.archivedAt) ? (
+        <ImportIssues
+          companies={context.companies.filter((company) => !company.archivedAt).map(({ id, name, key }) => ({ id, name, key }))}
+          defaultCompanyId={context.companyId}
+        />
+      ) : null}
       <form className="grid gap-2 rounded-xl border border-line bg-panel p-3 shadow-card md:grid-cols-4" action="/issues">
         <input name="q" defaultValue={query.q || ""} placeholder="Search id, title, company, people" className="h-10 rounded-md border border-line bg-canvas px-3 text-sm md:col-span-2" />
         <select name="companyId" defaultValue={query.companyId || "all"} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">

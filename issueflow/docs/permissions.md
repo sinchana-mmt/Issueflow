@@ -73,6 +73,7 @@ return viewer.has(action);
 |---|:---:|:---:|:---:|:---:|---|
 | `report.read` | ✅ | ✅ | ✅ | ✅ | Dashboard, Reports page |
 | `issue.create` | — | ✅ | ✅ | ✅ | `createIssue()` in `server/issues.ts` — also requires company access |
+| `issue.import` | — | — | ✅ | ✅ | `importIssues()` in `server/import.ts` — Excel bulk import, also requires company access |
 | `issue.update` | — | ✅ | ✅ | ✅ | Editing title/description/due date — gated again at the record level, see below |
 | `issue.escalate` | — | ✅ | ✅ | ✅ | `escalateIssue()` in `server/assignments.ts` |
 | `issue.status` | — | ✅ | ✅ | ✅ | Changing status/priority — gated again at the record level, see below |

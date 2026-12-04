@@ -6,6 +6,8 @@ import { assignIssue, escalateIssue } from "@/server/assignments";
 import { addComment, deleteComment } from "@/server/comments";
 import { createCompany, deleteCompany, getCompany, listCompanies, updateCompany } from "@/server/companies";
 import { getDashboard } from "@/server/dashboard";
+import { importIssues } from "@/server/import";
+import { buildImportTemplate } from "@/lib/issue-import";
 import { createFilter, deleteFilter, listFilters } from "@/server/filters";
 import { createIssue, deleteIssue, getIssue, issuesFromRequest, updateIssue } from "@/server/issues";
 import { listNotifications, markRead } from "@/server/reminders";
@@ -47,6 +49,21 @@ const routes: Route[] = [
   { method: "DELETE", pattern: "share-links/:id/recipients/:recipientId", handle: (actor, _request, params) => removeShareRecipient(actor, params.id, params.recipientId) },
   { method: "GET", pattern: "issues", handle: (actor, request) => issuesFromRequest(actor, queryRecord(request)) },
   { method: "POST", pattern: "issues", handle: (actor, request) => readJson(request).then((body) => createIssue(actor, body)) },
+  { method: "POST", pattern: "issues/import", handle: async (actor, request) => {
+    const form = await request.formData();
+    const file = form.get("file");
+    if (!(file instanceof File)) throw new AppError(400, "VALIDATION_ERROR", "Choose an Excel file to import");
+    return importIssues(actor, String(form.get("companyId") || ""), file, form.get("dryRun") === "true");
+  } },
+  { method: "GET", pattern: "issues/import-template.xlsx", handle: async (actor) => {
+    assertCan(actor, "issue.import");
+    return new Response(await buildImportTemplate(), {
+      headers: {
+        "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "content-disposition": "attachment; filename=\"issue-import-template.xlsx\"",
+      },
+    });
+  } },
   { method: "GET", pattern: "issues/:id", handle: (actor, _request, params) => getIssue(params.id, actor) },
   { method: "PATCH", pattern: "issues/:id", handle: (actor, request, params) => readJson(request).then((body) => updateIssue(actor, params.id, body)) },
   { method: "DELETE", pattern: "issues/:id", handle: (actor, _request, params) => deleteIssue(actor, params.id) },

@@ -53,6 +53,8 @@ Per-endpoint role/permission requirements are enforced *inside* the handler (via
 |---|---|---|---|
 | GET | `/api/v1/issues?...` | `issuesFromRequest()` — see `lib/issue-query.ts` for every supported filter param | any logged-in role |
 | POST | `/api/v1/issues` | `createIssue()` | `issue.create` |
+| POST | `/api/v1/issues/import` | `importIssues()` — multipart form: `file` (.xlsx), `companyId`, `dryRun` (`"true"` previews without saving); see `features.md#excel-import` | `issue.import` (ADMIN+) |
+| GET | `/api/v1/issues/import-template.xlsx` | `buildImportTemplate()` — blank template (Issues + Instructions sheets, Status/Priority dropdowns) | `issue.import` (ADMIN+) |
 | GET | `/api/v1/issues/:id` | `getIssue()` | any logged-in role |
 | PATCH | `/api/v1/issues/:id` | `updateIssue()` | `canEditIssue` / `canChangeStatus` — see `permissions.md` |
 | DELETE | `/api/v1/issues/:id` | `deleteIssue()` — **hard delete**, irreversible | `issue.archive` |
