@@ -23,7 +23,7 @@ export function storedPath(storedName: string) {
 
 export async function saveAttachment(actor: Actor, issueId: string, file: File) {
   assertCan(actor, "attachment.upload");
-  const issue = await assertIssue(issueId);
+  const issue = await assertIssue(issueId, actor);
   if (issue.archivedAt) throw new AppError(400, "VALIDATION_ERROR", "Archived issues do not accept files");
   return storeFile(issue.id, file, { uploadedById: actor.id, uploadedByName: actor.name, actorId: actor.id, actorName: actor.name });
 }
@@ -39,7 +39,7 @@ export async function readAttachment(attachmentId: string, issueCompanyId?: stri
 export async function deleteAttachment(actor: Actor, attachmentId: string) {
   const file = await prisma.attachment.findUnique({ where: { id: attachmentId } });
   if (!file) throw notFound("Attachment not found");
-  await assertIssue(file.issueId);
+  await assertIssue(file.issueId, actor);
   if (file.uploadedById !== actor.id && !can(actor, "attachment.delete")) throw forbidden();
   await prisma.$transaction(async (tx) => {
     await tx.attachment.delete({ where: { id: file.id } });

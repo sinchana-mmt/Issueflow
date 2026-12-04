@@ -10,9 +10,9 @@ import { notifyParticipants } from "@/server/participants";
 export async function assignIssue(actor: Actor, issueId: string, body: unknown) {
   assertCan(actor, "issue.assign");
   const input = parseBody(assignSchema, body);
-  const current = await assertIssue(issueId);
+  const current = await assertIssue(issueId, actor);
   if (current.archivedAt) throw new AppError(400, "VALIDATION_ERROR", "Restore the issue before assigning it");
-  if (input.assigneeId === current.assigneeId) return getIssue(issueId);
+  if (input.assigneeId === current.assigneeId) return getIssue(issueId, actor);
   const next = await assertActiveEmployee(input.assigneeId);
   const previousName = current.assignee?.name || "Unassigned";
   const nextName = next?.name || "Unassigned";
@@ -41,13 +41,13 @@ export async function assignIssue(actor: Actor, issueId: string, body: unknown) 
       also: [input.assigneeId, current.assigneeId],
     });
   });
-  return getIssue(issueId);
+  return getIssue(issueId, actor);
 }
 
 export async function escalateIssue(actor: Actor, issueId: string, body: unknown) {
   assertCan(actor, "issue.escalate");
   const input = parseBody(escalateSchema, body);
-  const current = await assertIssue(issueId);
+  const current = await assertIssue(issueId, actor);
   if (current.archivedAt) throw new AppError(400, "VALIDATION_ERROR", "Restore the issue before escalating it");
   const target = await assertActiveEmployee(input.toUserId);
   if (!target) throw new AppError(400, "VALIDATION_ERROR", "Choose an employee to escalate to");
@@ -84,5 +84,5 @@ export async function escalateIssue(actor: Actor, issueId: string, body: unknown
       also: [target.id],
     });
   });
-  return getIssue(issueId);
+  return getIssue(issueId, actor);
 }

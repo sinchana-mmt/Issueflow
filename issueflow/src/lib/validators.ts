@@ -112,6 +112,13 @@ export const settingsSchema = z.object({
 export const shareCreateSchema = z.object({
   permission: z.enum(SHARE_PERMISSIONS),
   expiresAt: z.string().datetime().nullable().optional(),
+  // Leave empty for the old behaviour (anyone holding the link can open it).
+  // Provide one or more addresses to require a matching email before it opens.
+  recipients: z.array(z.string().trim().toLowerCase().email()).max(50).optional(),
+});
+
+export const shareRecipientSchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
 });
 
 export function parseBody<T>(schema: z.ZodType<T>, value: unknown): T {

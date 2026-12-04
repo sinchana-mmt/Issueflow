@@ -17,7 +17,7 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
   const actor = await getActor();
   if (!actor) redirect("/login");
   const params = await searchParams;
-  const context = await companyContext();
+  const context = await companyContext(actor);
   const query = parseIssueQuery(params, { companyId: context.companyId || undefined });
   const [result, people] = await Promise.all([listIssues(actor, query), listPeople()]);
   const pages = Math.max(1, Math.ceil(result.total / result.pageSize));

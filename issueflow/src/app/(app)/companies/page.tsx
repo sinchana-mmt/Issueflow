@@ -11,7 +11,7 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
   const actor = await getActor();
   if (!actor) redirect("/login");
   const { q } = await searchParams;
-  const companies = await listCompanies(q || "");
+  const companies = await listCompanies(q || "", actor);
   return (
     <div className="space-y-4">
       <div>

@@ -109,7 +109,9 @@ export function Shell({
             </Link>
           ) : null}
         </header>
-        <main className="bg-canvas px-4 py-6 md:px-6">{children}</main>
+        <main className="bg-canvas px-4 py-6 md:px-6">
+          <div className="mx-auto w-full max-w-[1400px]">{children}</div>
+        </main>
       </div>
     </div>
   );

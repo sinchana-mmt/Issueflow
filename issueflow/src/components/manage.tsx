@@ -155,6 +155,15 @@ export function EmployeeEditor({ user, roles, canDelete }: { user: { id: string;
   );
 }
 
+function splitEmails(raw: string) {
+  const seen = new Set<string>();
+  for (const part of raw.split(/[\s,;]+/)) {
+    const email = part.trim().toLowerCase();
+    if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) seen.add(email);
+  }
+  return [...seen];
+}
+
 export function ShareForm({ companyId }: { companyId: string }) {
   const { error, run } = useRefresh();
   const [token, setToken] = useState("");
@@ -165,10 +174,11 @@ export function ShareForm({ companyId }: { companyId: string }) {
         event.preventDefault();
         const data = Object.fromEntries(new FormData(event.currentTarget).entries());
         const expiresAt = typeof data.expiresAt === "string" && data.expiresAt ? new Date(data.expiresAt).toISOString() : null;
+        const recipients = typeof data.recipients === "string" ? splitEmails(data.recipients) : [];
         void run(async () => {
           const created = await send<{ token: string }>(`/api/v1/companies/${companyId}/share-links`, {
             method: "POST",
-            body: JSON.stringify({ permission: data.permission, expiresAt }),
+            body: JSON.stringify({ permission: data.permission, expiresAt, recipients }),
           });
           setToken(created.token);
         });
@@ -178,6 +188,12 @@ export function ShareForm({ companyId }: { companyId: string }) {
         <Select name="permission" defaultValue="READ">{SHARE_PERMISSIONS.map((item) => <option key={item} value={item}>{SHARE_LABEL[item]}</option>)}</Select>
       </Field>
       <Field label="Expires"><Input name="expiresAt" type="datetime-local" /></Field>
+      <div className="md:col-span-2">
+        <Field label="Restrict to specific people (optional)">
+          <Textarea name="recipients" placeholder="jane@customer.com, bob@customer.com" className="min-h-16" />
+        </Field>
+        <p className="mt-1 text-xs text-faint">Leave empty for the old behavior: anyone holding the link can open it. Add one or more emails to require a matching email before it opens.</p>
+      </div>
       {error ? <p className="text-sm text-danger md:col-span-2">{error}</p> : null}
       {token ? <p className="text-sm text-ok md:col-span-2 break-all">Link created. Copy it now. It will not be shown again: {typeof window === "undefined" ? "" : `${window.location.origin}/share/${token}`}</p> : null}
       <Button type="submit">Create share link</Button>
@@ -192,6 +208,95 @@ export function RevokeShare({ id }: { id: string }) {
       <Button type="button" variant="ghost" onClick={() => void run(() => send(`/api/v1/share-links/${id}/revoke`, { method: "POST", body: "{}" }))}>Revoke</Button>
       {error ? <span className="ml-2 text-xs text-danger">{error}</span> : null}
     </span>
+  );
+}
+
+export function ShareRecipients({ linkId, recipients }: { linkId: string; recipients: { id: string; email: string }[] }) {
+  const { error, run } = useRefresh();
+  return (
+    <div className="mt-2 space-y-2 text-xs">
+      {recipients.length === 0 ? (
+        <p className="text-faint">Open to anyone holding the link.</p>
+      ) : (
+        <ul className="flex flex-wrap gap-2">
+          {recipients.map((recipient) => (
+            <li key={recipient.id} className="flex items-center gap-1.5 rounded-full bg-panel-2 px-2.5 py-1">
+              <span>{recipient.email}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${recipient.email}`}
+                className="text-faint hover:text-danger"
+                onClick={() => void run(() => send(`/api/v1/share-links/${linkId}/recipients/${recipient.id}`, { method: "DELETE" }))}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const email = new FormData(form).get("email");
+          if (typeof email !== "string" || !email.trim()) return;
+          void run(async () => {
+            await send(`/api/v1/share-links/${linkId}/recipients`, { method: "POST", body: JSON.stringify({ email }) });
+            form.reset();
+          });
+        }}
+      >
+        <Input name="email" type="email" placeholder="Add a recipient email" className="h-8 text-xs" />
+        <Button type="submit" variant="ghost" className="h-8 px-2 text-xs">Add</Button>
+      </form>
+      {error ? <p className="text-danger">{error}</p> : null}
+    </div>
+  );
+}
+
+export function CompanyAccessPanel({
+  companyId,
+  employees,
+}: {
+  companyId: string;
+  employees: { id: string; name: string; email: string; role: string; hasAccess: boolean }[];
+}) {
+  const { error, run } = useRefresh();
+  return (
+    <div className="space-y-2">
+      {employees.length === 0 ? (
+        <p className="text-sm text-muted">No Handler or Viewer employees exist yet.</p>
+      ) : (
+        <ul className="divide-y divide-line rounded-xl border border-line bg-panel shadow-card">
+          {employees.map((employee) => (
+            <li key={employee.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{employee.name}</p>
+                <p className="truncate text-xs text-faint">{employee.email} · {ROLE_LABEL[employee.role] || employee.role}</p>
+              </div>
+              <label className="flex shrink-0 items-center gap-2 text-xs text-muted">
+                {employee.hasAccess ? "Can access" : "No access"}
+                <input
+                  type="checkbox"
+                  defaultChecked={employee.hasAccess}
+                  className="h-4 w-4 accent-accent"
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    void run(() =>
+                      checked
+                        ? send(`/api/v1/companies/${companyId}/access`, { method: "POST", body: JSON.stringify({ userId: employee.id }) })
+                        : send(`/api/v1/companies/${companyId}/access/${employee.id}`, { method: "DELETE" }),
+                    );
+                  }}
+                />
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+    </div>
   );
 }
 

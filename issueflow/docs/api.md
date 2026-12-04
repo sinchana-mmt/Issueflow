@@ -39,8 +39,13 @@ Per-endpoint role/permission requirements are enforced *inside* the handler (via
 | GET | `/api/v1/companies/:id` | `getCompany()` | any logged-in role |
 | PATCH | `/api/v1/companies/:id` | `updateCompany()` | `company.manage` |
 | DELETE | `/api/v1/companies/:id` | `deleteCompany()` — cascades to hard-deleting every issue, see `known-issues.md` | `company.manage` |
-| POST | `/api/v1/companies/:id/share-links` | `createShareLink()` | `share.manage` |
+| POST | `/api/v1/companies/:id/share-links` | `createShareLink()` — body may include `recipients: string[]` | `share.manage` |
 | POST | `/api/v1/share-links/:id/revoke` | `revokeShareLink()` | `share.manage` |
+| GET | `/api/v1/companies/:id/access` | `listCompanyAccess()` — every active Handler/Viewer, with `hasAccess` | `company.access.manage` |
+| POST | `/api/v1/companies/:id/access` | `grantCompanyAccess()` — body `{userId}` | `company.access.manage` |
+| DELETE | `/api/v1/companies/:id/access/:userId` | `revokeCompanyAccess()` | `company.access.manage` |
+| POST | `/api/v1/share-links/:id/recipients` | `addShareRecipient()` — body `{email}` | `share.manage` |
+| DELETE | `/api/v1/share-links/:id/recipients/:recipientId` | `removeShareRecipient()` | `share.manage` |
 
 ## Issues
 
@@ -104,6 +109,9 @@ These don't go through `api()` / `requireActor()` at all — each has its own au
 | GET | `/api/share/[token]/attachments/[id]` | share-token auth (`resolveShareLink`), no user session |
 | POST | `/api/share/[token]/issues/[issueId]/comments` | share-token auth, needs `COMMENT`+ tier, rate-limited 30/10min per token |
 | POST | `/api/share/[token]/issues/[issueId]/attachments` | share-token auth, needs `UPLOAD` tier, rate-limited 20/10min per token |
+| POST | `/api/share/[token]/verify` | share-token auth only — checks an email against the link's recipients (if any), sets the verification cookie on a match, rate-limited 10/10min per token. See [`features.md#share-links`](features.md#share-links). |
+
+All of the `/api/share/[token]/...` rows above, plus `GET /share/[token]` and `GET /share/[token]/issues/[issueId]`, go through `assertShareAccess()` — if the link has named recipients and this visitor hasn't verified one, every one of them responds as gated (the page renders the email form; the API routes return `401 RECIPIENT_REQUIRED`) rather than its normal content.
 
 The rate limiter ([`lib/rate-limit.ts`](../src/lib/rate-limit.ts)) is a plain in-process `Map` — see [`known-issues.md`](known-issues.md) for its limits.
 
@@ -116,5 +124,5 @@ Every `/api/v1/*` response (success or failure) has this shape — see [`lib/ui.
 { "success": true, "data": <anything>, "message": "Operation completed successfully" }
 
 // failure
-{ "success": false, "error": { "code": "VALIDATION_ERROR" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "RATE_LIMITED" | "UNAUTHORIZED" | "INTERNAL_ERROR", "message": "..." } }
+{ "success": false, "error": { "code": "VALIDATION_ERROR" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "RATE_LIMITED" | "UNAUTHORIZED" | "RECIPIENT_REQUIRED" | "INTERNAL_ERROR", "message": "..." } }
 ```

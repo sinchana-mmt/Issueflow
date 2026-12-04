@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { RecipientGate } from "@/components/recipient-gate";
 import { ShareComposer } from "@/components/share-panel";
+import { AppError } from "@/lib/errors";
 import { PRIORITY_LABEL, STATUS_LABEL } from "@/lib/constants";
 import { renderMarkdown } from "@/lib/markdown";
 import { shareIssue } from "@/server/share";
@@ -51,7 +53,8 @@ export default async function SharedIssuePage({ params }: { params: Promise<{ to
         <ShareComposer token={token} issueId={data.issue.id} canComment={data.permission !== "READ"} canUpload={data.permission === "UPLOAD"} />
       </main>
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof AppError && error.code === "RECIPIENT_REQUIRED") return <RecipientGate token={token} />;
     notFound();
   }
 }

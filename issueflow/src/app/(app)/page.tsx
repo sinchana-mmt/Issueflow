@@ -11,7 +11,7 @@ export const metadata = { title: "Dashboard" };
 export default async function DashboardPage() {
   const actor = await getActor();
   if (!actor) redirect("/login");
-  const context = await companyContext();
+  const context = await companyContext(actor);
   const data = await getDashboard(actor, context.companyId || undefined);
   const company = context.companies.find((item) => item.id === context.companyId);
   // The swatch on each tile is the same colour that status gets in the pie, so

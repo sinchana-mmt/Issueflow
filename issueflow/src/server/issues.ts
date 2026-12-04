@@ -10,7 +10,7 @@ import type { IssueCard } from "@/lib/types";
 import { issueCreateSchema, issuePatchSchema, parseBody } from "@/lib/validators";
 import { assertTransition } from "@/lib/workflow";
 import { storedPath } from "@/server/attachments";
-import { assertActiveEmployee, assertCan, assertCompany, assertIssue, audit, writeActivity } from "@/server/access";
+import { assertActiveEmployee, assertCan, assertCompany, assertCompanyAccess, assertIssue, audit, isIssueParticipant, issueCompanyScopeWhere, writeActivity } from "@/server/access";
 import { notifyParticipants } from "@/server/participants";
 
 const listInclude = {
@@ -23,7 +23,7 @@ const listInclude = {
 type ListRow = Prisma.IssueGetPayload<{ include: typeof listInclude }>;
 
 export async function listIssues(actor: Actor, query: IssueListQuery) {
-  const where = issueWhere(query, actor.id);
+  const where: Prisma.IssueWhereInput = { AND: [issueWhere(query, actor.id), issueCompanyScopeWhere(actor)] };
   const [total, rows] = await prisma.$transaction([
     prisma.issue.count({ where }),
     prisma.issue.findMany({
@@ -46,7 +46,7 @@ export function issuesFromRequest(actor: Actor, source: Record<string, string | 
   return listIssues(actor, parseIssueQuery(source));
 }
 
-export async function getIssue(issueId: string) {
+export async function getIssue(issueId: string, actor?: Actor) {
   const issue = await prisma.issue.findUnique({
     where: { id: issueId },
     include: {
@@ -65,6 +65,7 @@ export async function getIssue(issueId: string) {
     },
   });
   if (!issue) throw new AppError(404, "NOT_FOUND", "Issue not found");
+  if (actor && !isIssueParticipant(actor, issue)) await assertCompanyAccess(actor, issue.companyId);
   return {
     ...serializeCard(issue),
     description: issue.description || "",
@@ -116,7 +117,7 @@ export async function getIssue(issueId: string) {
 export async function createIssue(actor: Actor, body: unknown) {
   assertCan(actor, "issue.create");
   const input = parseBody(issueCreateSchema, body);
-  const company = await assertCompany(input.companyId);
+  const company = await assertCompany(input.companyId, actor);
   if (company.archivedAt) throw new AppError(400, "VALIDATION_ERROR", "Archived companies cannot receive new issues");
   if (input.assigneeId) {
     assertCan(actor, "issue.assign");
@@ -158,12 +159,12 @@ export async function createIssue(actor: Actor, body: unknown) {
     }
     return created.id;
   });
-  return getIssue(issueId);
+  return getIssue(issueId, actor);
 }
 
 export async function updateIssue(actor: Actor, issueId: string, body: unknown) {
   const input = parseBody(issuePatchSchema, body);
-  const current = await assertIssue(issueId);
+  const current = await assertIssue(issueId, actor);
   if (input.updatedAt && current.updatedAt.toISOString() !== input.updatedAt) {
     throw conflict("This issue was updated by someone else. Refresh and try again.");
   }
@@ -230,7 +231,7 @@ export async function updateIssue(actor: Actor, issueId: string, body: unknown) 
       });
     }
   });
-  return getIssue(issueId);
+  return getIssue(issueId, actor);
 }
 
 export function serializeCard(issue: ListRow): IssueCard {
@@ -258,7 +259,7 @@ export function serializeCard(issue: ListRow): IssueCard {
 
 export async function deleteIssue(actor: Actor, issueId: string) {
   assertCan(actor, "issue.archive");
-  const current = await assertIssue(issueId);
+  const current = await assertIssue(issueId, actor);
   const key = formatIssueKey(current.company.key, current.number);
   const files = await prisma.attachment.findMany({ where: { issueId: current.id }, select: { storedName: true } });
   await prisma.$transaction(async (tx) => {

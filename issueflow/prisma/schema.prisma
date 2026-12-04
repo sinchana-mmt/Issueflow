@@ -36,6 +36,8 @@ model User {
   escalationsFrom     Escalation[]   @relation("EscalationFrom")
   escalationsTo       Escalation[]   @relation("EscalationTo")
   shareLinks          ShareLink[]
+  companyAccess       CompanyAccess[] @relation("CompanyAccessUser")
+  companyAccessGrants CompanyAccess[] @relation("CompanyAccessGrantedBy")
 
   @@unique([email])
   @@index([role, active])
@@ -112,6 +114,7 @@ model Company {
   updatedAt       DateTime   @updatedAt
   issues          Issue[]
   shareLinks      ShareLink[]
+  access          CompanyAccess[]
 
   @@index([name])
   @@index([archivedAt])
@@ -295,8 +298,33 @@ model ShareLink {
   createdAt   DateTime        @default(now())
   comments    Comment[]
   attachments Attachment[]
+  recipients  ShareLinkRecipient[]
 
   @@index([companyId])
+}
+
+model CompanyAccess {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation("CompanyAccessUser", fields: [userId], references: [id], onDelete: Cascade)
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  grantedById String?
+  grantedBy   User?    @relation("CompanyAccessGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, companyId])
+  @@index([companyId])
+}
+
+model ShareLinkRecipient {
+  id          String    @id @default(cuid())
+  shareLinkId String
+  shareLink   ShareLink @relation(fields: [shareLinkId], references: [id], onDelete: Cascade)
+  email       String
+  createdAt   DateTime  @default(now())
+
+  @@unique([shareLinkId, email])
 }
 
 enum IssueStatus {

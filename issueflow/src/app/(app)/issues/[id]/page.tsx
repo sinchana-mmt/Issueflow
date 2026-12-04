@@ -13,7 +13,9 @@ import { listPeople } from "@/server/users";
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   try {
-    const issue = await getIssue(id);
+    const actor = await getActor();
+    if (!actor) return { title: "Issue" };
+    const issue = await getIssue(id, actor);
     return { title: `${issue.key} · ${issue.title}` };
   } catch {
     return { title: "Issue" };
@@ -25,7 +27,7 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
   if (!actor) redirect("/login");
   const { id } = await params;
   try {
-    const [issue, people] = await Promise.all([getIssue(id), listPeople()]);
+    const [issue, people] = await Promise.all([getIssue(id, actor), listPeople()]);
     const descriptionHtml = renderMarkdown(issue.description);
     return (
       <div className="space-y-4">

@@ -1,10 +1,11 @@
 import { cookies } from "next/headers";
+import type { Prisma } from "@prisma/client";
 import { COMPANY_COOKIE } from "@/lib/company";
 import { AppError } from "@/lib/errors";
 import type { Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { companyCreateSchema, companyPatchSchema, parseBody } from "@/lib/validators";
-import { assertCan, assertCompany, audit } from "@/server/access";
+import { assertCan, assertCompany, audit, companyScopeWhere } from "@/server/access";
 import { deleteIssue } from "@/server/issues";
 
 const companyInclude = {
@@ -12,10 +13,11 @@ const companyInclude = {
   _count: { select: { issues: true } },
 } as const;
 
-export async function listCompanies(query = "") {
+export async function listCompanies(query = "", actor?: Actor) {
   const q = query.trim();
-  const companies = await prisma.company.findMany({
-    where: q
+  const where: Prisma.CompanyWhereInput = {
+    ...(actor ? companyScopeWhere(actor) : {}),
+    ...(q
       ? {
           OR: [
             { name: { contains: q, mode: "insensitive" } },
@@ -23,23 +25,27 @@ export async function listCompanies(query = "") {
             { compId: { contains: q, mode: "insensitive" } },
           ],
         }
-      : {},
+      : {}),
+  };
+  const companies = await prisma.company.findMany({
+    where,
     include: companyInclude,
     orderBy: { name: "asc" },
   });
   return companies.map(serializeCompany);
 }
 
-export async function companyContext() {
-  const companies = await listCompanies();
+/** Companies visible to this actor, plus which one is selected in the header dropdown. */
+export async function companyContext(actor: Actor) {
+  const companies = await listCompanies("", actor);
   const selected = (await cookies()).get(COMPANY_COOKIE)?.value;
   if (!selected || selected === "all") return { companies, companyId: "" };
   const current = companies.find((company) => company.id === selected);
   return { companies, companyId: current?.id || "" };
 }
 
-export async function getCompany(companyId: string) {
-  await assertCompany(companyId);
+export async function getCompany(companyId: string, actor?: Actor) {
+  await assertCompany(companyId, actor);
   const company = await prisma.company.findUniqueOrThrow({
     where: { id: companyId },
     include: {
@@ -60,7 +66,15 @@ export async function getCompany(companyId: string) {
       },
       shareLinks: {
         orderBy: { createdAt: "desc" },
-        select: { id: true, permission: true, expiresAt: true, revokedAt: true, createdAt: true, createdBy: { select: { name: true } } },
+        select: {
+          id: true,
+          permission: true,
+          expiresAt: true,
+          revokedAt: true,
+          createdAt: true,
+          createdBy: { select: { name: true } },
+          recipients: { orderBy: { createdAt: "asc" }, select: { id: true, email: true } },
+        },
       },
     },
   });
@@ -88,6 +102,8 @@ export async function getCompany(companyId: string) {
       revokedAt: link.revokedAt?.toISOString() ?? null,
       createdAt: link.createdAt.toISOString(),
       createdBy: link.createdBy?.name || "Removed",
+      // Empty = open to anyone holding the link. Non-empty = only these emails can open it.
+      recipients: link.recipients.map((recipient) => ({ id: recipient.id, email: recipient.email })),
     })),
   };
 }
@@ -112,7 +128,7 @@ export async function createCompany(actor: Actor, body: unknown) {
 
 export async function updateCompany(actor: Actor, companyId: string, body: unknown) {
   assertCan(actor, "company.manage");
-  const existing = await assertCompany(companyId);
+  const existing = await assertCompany(companyId, actor);
   const input = parseBody(companyPatchSchema, body);
   if (input.key && input.key !== existing.key) {
     const issues = await prisma.issue.count({ where: { companyId } });
@@ -136,7 +152,7 @@ export async function updateCompany(actor: Actor, companyId: string, body: unkno
 
 export async function deleteCompany(actor: Actor, companyId: string) {
   assertCan(actor, "company.manage");
-  const company = await assertCompany(companyId);
+  const company = await assertCompany(companyId, actor);
   const issues = await prisma.issue.findMany({ where: { companyId }, select: { id: true } });
   for (const issue of issues) await deleteIssue(actor, issue.id);
   await prisma.shareLink.deleteMany({ where: { companyId } });

@@ -1,6 +1,6 @@
 # Data model
 
-Source of truth: [`prisma/schema.prisma`](../prisma/schema.prisma). 16 models, 4 enums, applied through 5 migrations under `prisma/migrations/`. Every model here is listed with its purpose, key fields, relations, and which feature(s) in [`features.md`](features.md) own it.
+Source of truth: [`prisma/schema.prisma`](../prisma/schema.prisma). 18 models, 4 enums, applied through 6 migrations under `prisma/migrations/`. Every model here is listed with its purpose, key fields, relations, and which feature(s) in [`features.md`](features.md) own it.
 
 ## Entity relationship, in words
 
@@ -14,10 +14,11 @@ User ──reports──┐
                            ├──> Assignment (who assigned it to whom, when)
                            └──> Escalation (who escalated it to whom, why)
 
-Company ──> ShareLink (tokenized customer access, scoped to one company)
+Company ──> ShareLink ──> ShareLinkRecipient (optional: restricts the link to named emails)
+Company <──> User, through CompanyAccess (per-employee grant: which Handlers/Viewers see this company)
 User ──> Notification (in-app alerts)
 User ──> SavedFilter (saved issue-list queries — feature exists, no UI reaches it, see known-issues.md)
-(anyone) ──> AdminAudit (administrative actions: user/company/settings changes, exports)
+(anyone) ──> AdminAudit (administrative actions: user/company/settings changes, exports, access grants)
 AppSetting (single row, id="app": org name + timezone)
 ```
 
@@ -38,7 +39,7 @@ Single row, fixed id `"app"`. Two fields: `organizationName`, `timezone`. The ti
 
 A **customer** (not a staff workspace — see `permissions.md` for why staff have no per-company membership). Fields: `compId` (your own external reference code, unique), `name`, `key` (short code used in issue keys, e.g. `ACME`, unique, **locked once an issue exists** — enforced in [`server/companies.ts`](../src/server/companies.ts)), `nextIssueNumber` (the counter behind issue keys), `archivedAt` (soft-delete for the company record itself — separate from hard-deleting issues).
 
-Owns: `issues`, `shareLinks`.
+Owns: `issues`, `shareLinks`, `access` (see [`CompanyAccess`](#companyaccess) below).
 
 ## `Issue`
 
@@ -88,6 +89,16 @@ Administrative-action audit log — company create/update/archive/delete, user c
 
 The customer-access mechanism. `tokenHash` is a SHA-256 hash (`lib/share-token.ts`) — **the raw token is never stored**, only shown once at creation time, so a database leak alone can't produce working links. `permission` is one of `READ` / `COMMENT` / `UPLOAD` (each a strict superset of the one before — see `features.md`). `expiresAt` (optional) and `revokedAt` (set by an explicit revoke action) both independently invalidate the link; `resolveShareLink()` in `server/share.ts` checks both on every request.
 
+Owns `recipients` — see `ShareLinkRecipient` below.
+
+## `CompanyAccess`
+
+The per-employee company grant behind the access-control feature in [`permissions.md`](permissions.md#per-company-access-companyaccess). One row = one (user, company) pair that is allowed. `@@unique([userId, companyId])` so a grant can only exist once; `grantedById` (nullable, `onDelete: SetNull`) records who granted it, for the audit trail. Only ever consulted for HANDLER/VIEWER — ADMIN/SUPERADMIN bypass this table entirely (`hasFullCompanyAccess()`). Granted/revoked from each company's page; read/write in [`server/company-access.ts`](../src/server/company-access.ts).
+
+## `ShareLinkRecipient`
+
+Optional per-link allow-list of email addresses. `@@unique([shareLinkId, email])`. **Empty = the share link's original, unrestricted behavior** (anyone holding the URL can open it) — a row only gets added when an admin explicitly types a recipient email when creating the link, or adds one afterward from the company page. Non-empty = `assertShareAccess()` in `server/share.ts` requires a visitor to verify one of these emails (`POST /api/share/[token]/verify`, see [`lib/share-recipient.ts`](../src/lib/share-recipient.ts) for how verification is signed into a cookie) before any share route — the issue list, one issue, comments, or attachment downloads — returns anything.
+
 ## Enums
 
 | Enum | Values |
@@ -106,3 +117,4 @@ The customer-access mechanism. `tokenHash` is a SHA-256 hash (`lib/share-token.t
 | `20261127000000_product_model` | issue/product-related schema changes |
 | `20261127120000_comment_visibility` | the `Comment.internal` column — see `features.md#comments` |
 | `20261127140000_hard_delete` | switched issue deletion from soft to hard delete |
+| `20261204000000_access_control` | `CompanyAccess` and `ShareLinkRecipient`; also **backfills** every active HANDLER/VIEWER's access to every company that existed at migration time, so an existing deployment isn't silently locked out — see [`permissions.md`](permissions.md#per-company-access-companyaccess) |

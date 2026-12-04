@@ -10,6 +10,7 @@ export type Actor = {
 
 export type Action =
   | "company.manage"
+  | "company.access.manage"
   | "user.manage"
   | "user.role"
   | "issue.create"
@@ -43,6 +44,7 @@ const handler = new Set<Action>([
 const admin = new Set<Action>([
   ...handler,
   "company.manage",
+  "company.access.manage",
   "user.manage",
   "issue.assign",
   "issue.archive",
@@ -70,4 +72,13 @@ export function canChangeStatus(actor: Actor, issue: { assigneeId: string | null
   if (!can(actor, "issue.status")) return false;
   if (actor.role === "SUPERADMIN" || actor.role === "ADMIN") return true;
   return issue.assigneeId === actor.id;
+}
+
+/**
+ * Admins manage company access grants, so they always see every company —
+ * otherwise an admin could lock themself out of a company they need to
+ * administer. Only HANDLER and VIEWER are restricted to granted companies.
+ */
+export function hasFullCompanyAccess(actor: Actor) {
+  return actor.role === "SUPERADMIN" || actor.role === "ADMIN";
 }

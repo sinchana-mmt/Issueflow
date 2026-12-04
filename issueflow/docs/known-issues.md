@@ -31,7 +31,7 @@ Honest list of what's dead, incomplete, or worth fixing before relying on this f
 
 ## Minor / worth knowing
 
-- Attachments are served `inline` from the app's own origin for images and PDFs ([`server/http.ts`](../src/server/http.ts)'s `fileResponse()`) — same-origin, so a malicious SVG/PDF with embedded script has more reach than if served from a separate asset domain. `x-content-type-options: nosniff` is set, which helps, but there's no Content-Security-Policy header anywhere in the app.
+- Attachments are served `inline` from the app's own origin for images and PDFs ([`server/http.ts`](../src/server/http.ts)'s `fileResponse()`) — same-origin, so a malicious SVG/PDF with embedded script has more reach than if served from a separate asset domain. `x-content-type-options: nosniff` is set on every attachment response. A site-wide CSP, X-Frame-Options, and Referrer-Policy are now set in [`next.config.ts`](../next.config.ts) — but the CSP's `script-src`/`style-src` include `'unsafe-inline'`, needed for the pre-paint dark-mode script in `layout.tsx` and a handful of dynamic inline colors (chart swatches, the active-nav indicator). A nonce-based CSP would close this but needs per-request header plumbing through middleware; today it still blocks framing, `object`/`embed`, and anything loaded from outside the app's own origin.
 - `updateUser()` in [`server/users.ts`](../src/server/users.ts) has two near-identical adjacent `if` blocks handling the self vs. non-self email-change path — functionally correct but worth consolidating if you touch that function.
 - `runDueReminders()` does one `prisma.notification.findUnique` per (recipient, issue) pair per cron tick to check for an existing dedup key, rather than a single batched existence check — fine at current scale, would need batching if the open-issue-with-due-date count gets large.
 
@@ -39,3 +39,6 @@ Honest list of what's dead, incomplete, or worth fixing before relying on this f
 
 - ~~Customers can never see a staff reply~~ — fixed: `Comment.internal` + the share checkbox in `IssueActions`, see [`features.md#comments`](features.md#comments--visibility).
 - ~~Knowledge-base folder (`issueflow-knowledge-base/`) described a different, abandoned data model (Projects/Subtasks/Kanban) and risked confusing anyone reading it as current~~ — removed from the repo entirely.
+- ~~Any HANDLER or VIEWER could see every customer company's dashboard and issues — the company dropdown was a view filter, not a security boundary~~ — fixed: per-employee `CompanyAccess` grants, default-deny, enforced at the data layer, see [`permissions.md`](permissions.md#per-company-access-companyaccess).
+- ~~A share link was a single bearer token for an entire company tier — no way to restrict it to specific people~~ — fixed: optional named recipients per link, email-verified via a signed cookie, see [`features.md#share-links`](features.md#share-links).
+- ~~No security response headers anywhere (no CSP, no X-Frame-Options, no Referrer-Policy)~~ — fixed in `next.config.ts`'s `headers()`, with the `unsafe-inline` tradeoff noted above.

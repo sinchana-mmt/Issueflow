@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { CompanyEditor, RevokeShare, ShareForm } from "@/components/manage";
+import { CompanyAccessPanel, CompanyEditor, RevokeShare, ShareForm, ShareRecipients } from "@/components/manage";
 import { SHARE_LABEL, STATUS_LABEL } from "@/lib/constants";
 import { can } from "@/lib/permissions";
 import { getActor } from "@/lib/session";
 import { getCompany } from "@/server/companies";
+import { listCompanyAccess } from "@/server/company-access";
 
 export const metadata = { title: "Company" };
 
@@ -13,7 +14,9 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
   if (!actor) redirect("/login");
   const { id } = await params;
   try {
-    const company = await getCompany(id);
+    const company = await getCompany(id, actor);
+    const canManageAccess = can(actor, "company.access.manage");
+    const access = canManageAccess ? await listCompanyAccess(actor, id) : [];
     return (
       <div className="space-y-5">
         <div>
@@ -37,6 +40,13 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
             ))}
           </div>
         </section>
+        {canManageAccess ? (
+          <section className="space-y-2">
+            <h3 className="text-sm font-medium">Employee access</h3>
+            <p className="text-xs text-muted">Handlers and viewers see only companies granted here. Admins and super admins always see every company.</p>
+            <CompanyAccessPanel companyId={company.id} employees={access} />
+          </section>
+        ) : null}
         {can(actor, "share.manage") ? (
           <section className="space-y-3">
             <h3 className="text-sm font-medium">Share links</h3>
@@ -44,9 +54,12 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
             <div className="space-y-2">
               {company.shareLinks.length === 0 ? <p className="text-sm text-muted">No share links.</p> : null}
               {company.shareLinks.map((link) => (
-                <div key={link.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2 text-sm">
-                  <span>{SHARE_LABEL[link.permission]} · {link.revokedAt ? "Revoked" : link.expiresAt ? `Expires ${link.expiresAt.slice(0, 16).replace("T", " ")}` : "No expiry"} · {link.createdBy}</span>
-                  {!link.revokedAt ? <RevokeShare id={link.id} /> : null}
+                <div key={link.id} className="rounded-md border border-line px-3 py-2 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>{SHARE_LABEL[link.permission]} · {link.revokedAt ? "Revoked" : link.expiresAt ? `Expires ${link.expiresAt.slice(0, 16).replace("T", " ")}` : "No expiry"} · {link.createdBy}</span>
+                    {!link.revokedAt ? <RevokeShare id={link.id} /> : null}
+                  </div>
+                  {!link.revokedAt ? <ShareRecipients linkId={link.id} recipients={link.recipients} /> : null}
                 </div>
               ))}
             </div>

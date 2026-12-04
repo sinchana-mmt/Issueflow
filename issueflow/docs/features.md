@@ -59,7 +59,7 @@ Max size: 20 MB (`MAX_ATTACHMENT_BYTES` in [`lib/constants.ts`](../src/lib/const
 
 A share link is the **only** way a customer ever interacts with the system — there is no customer account, login, or password anywhere in this flow.
 
-**Creating one** (`createShareLink()`, requires `share.manage`, ADMIN+): generates 32 random bytes ([`lib/share-token.ts`](../src/lib/share-token.ts)), shows the raw token to the admin **exactly once** at creation time, and stores only its SHA-256 hash. A database compromise alone cannot produce a working link from the stored data. Scoped to exactly one company, with a permission tier and an optional expiry.
+**Creating one** (`createShareLink()`, requires `share.manage`, ADMIN+): generates 32 random bytes ([`lib/share-token.ts`](../src/lib/share-token.ts)), shows the raw token to the admin **exactly once** at creation time, and stores only its SHA-256 hash. A database compromise alone cannot produce a working link from the stored data. Scoped to exactly one company, with a permission tier, an optional expiry, and optional named recipients (below).
 
 **Three tiers**, each a strict superset of the one before (see [`permissions.md`](permissions.md) for the rank logic):
 - `READ` — browse that company's issues and their public (non-internal) comments/attachments, nothing else.
@@ -68,7 +68,21 @@ A share link is the **only** way a customer ever interacts with the system — t
 
 **Revoking** sets `revokedAt`; combined with an optional `expiresAt`, `resolveShareLink()` checks both on every single request — a revoked or expired token is rejected immediately, no caching of "is this link still good."
 
+**Restricting to named people**, i.e. "only a few people outside the company" rather than anyone holding the URL. On the company page's share-link form, an admin can list one or more email addresses (`ShareLinkRecipient`). A link created with **no** recipients behaves exactly as before — open to anyone holding the URL, fully backward compatible with existing links. A link created **with** recipients is gated:
+
+1. Every visitor-facing share route goes through `assertShareAccess(token)` in [`server/share.ts`](../src/server/share.ts) instead of the bare `resolveShareLink()` — the issue list, a single issue, posting a comment, uploading a file, and downloading an attachment all go through it.
+2. If the link has recipients and the visitor hasn't verified one yet, the page renders [`components/recipient-gate.tsx`](../src/components/recipient-gate.tsx) — an email field — instead of any content.
+3. Submitting it calls `POST /api/share/[token]/verify`. A match sets an HttpOnly cookie: the token's hash and the verified email, HMAC-signed with `BETTER_AUTH_SECRET` ([`lib/share-recipient.ts`](../src/lib/share-recipient.ts)) so it can't be forged and can be checked without a server-side session table. A mismatch returns a generic rejection — it doesn't confirm or deny that the link is gated at all, and the attempt is rate-limited (10 per 10 minutes per token, the same budget as comments/uploads).
+4. The cookie is scoped to the whole site (`path: "/"`), not just `/share/[token]`, because it must reach both the page (`/share/[token]/...`) and the API routes (`/api/share/[token]/...`), which don't share a path prefix. This is safe because the cookie's *name* embeds the link's token hash — it cannot be replayed against a different link.
+5. Admins can add or remove recipients on an existing link from the company page at any time ([`components/manage.tsx`](../src/components/manage.tsx)'s `ShareRecipients`); each change is audited (`share.recipient.add` / `share.recipient.remove`).
+
 Pages: [`app/share/[token]/page.tsx`](../src/app/share/%5Btoken%5D/page.tsx) (the company's issue list) and [`app/share/[token]/issues/[issueId]/page.tsx`](../src/app/share/%5Btoken%5D/issues/%5BissueId%5D/page.tsx) (one issue, with the comment/upload form from [`components/share-panel.tsx`](../src/components/share-panel.tsx)).
+
+## Per-company employee access
+
+Full detail in [`permissions.md`](permissions.md#per-company-access-companyaccess) — summarized here because it touches nearly every list/detail endpoint. A HANDLER or VIEWER sees only companies an ADMIN/SUPERADMIN has explicitly granted them (`CompanyAccess`, default-deny); ADMIN/SUPERADMIN always see every company. Enforced at the data layer — the dashboard, the issues list, exports, reports, and direct `GET` of a specific company or issue all apply the same scope, so a restricted employee hitting an inaccessible record directly by ID gets a 404, not just a hidden menu item. One override: being the assignee, reporter, or escalation target of a specific issue opens that one issue even without a grant for its company (`isIssueParticipant()`), so an assignment never hands someone a ticket they can't open.
+
+Managed from each company's page (`CompanyAccessPanel` in [`components/manage.tsx`](../src/components/manage.tsx)): a checkbox per active Handler/Viewer, `POST`/`DELETE /api/v1/companies/:id/access`. An employee's own page shows which companies they've been granted, read-only.
 
 ## Notifications
 
@@ -86,7 +100,7 @@ In-app only — [`server/notifications.ts`](../src/server/notifications.ts) + `n
 
 ## Company selection (the header dropdown)
 
-[`src/lib/company.ts`](../src/lib/company.ts) defines one cookie name (`issueflow_company`); `POST /api/company` sets it, `companyContext()` in [`server/companies.ts`](../src/server/companies.ts) reads it back on every page load to scope the dashboard and default the issue-list filter. **This is a view convenience, not a security boundary** — switching it doesn't grant or remove access to anything; every role that can see issues can see every company's issues regardless of this cookie. See [`permissions.md`](permissions.md).
+[`src/lib/company.ts`](../src/lib/company.ts) defines one cookie name (`issueflow_company`); `POST /api/company` sets it, `companyContext(actor)` in [`server/companies.ts`](../src/server/companies.ts) reads it back on every page load to scope the dashboard and default the issue-list filter, from the set of companies that actor can see (see [Per-company employee access](#per-company-employee-access) above). **The cookie itself is only a view convenience, not a security boundary** — it just remembers which already-visible company is selected; it has no power to show a HANDLER or VIEWER a company they have not been granted.
 
 ## Exports
 

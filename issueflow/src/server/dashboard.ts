@@ -1,7 +1,9 @@
+import type { Prisma } from "@prisma/client";
 import { ISSUE_STATUSES, PRIORITIES } from "@/lib/constants";
 import { formatIssueKey } from "@/lib/keys";
 import type { Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { assertCompanyAccess, companyScopeWhere, issueCompanyScopeWhere } from "@/server/access";
 import { serializeCard } from "@/server/issues";
 
 const cardInclude = {
@@ -12,8 +14,10 @@ const cardInclude = {
 } as const;
 
 export async function getDashboard(actor: Actor, companyId?: string) {
-  const where = { archivedAt: null, ...(companyId ? { companyId } : {}) };
-  const openWhere = { ...where, status: { not: "CLOSED" as const } };
+  if (companyId) await assertCompanyAccess(actor, companyId);
+  const scope = issueCompanyScopeWhere(actor);
+  const where: Prisma.IssueWhereInput = { AND: [{ archivedAt: null, ...(companyId ? { companyId } : {}) }, scope] };
+  const openWhere: Prisma.IssueWhereInput = { AND: [{ status: { not: "CLOSED" as const } }, where] };
   const [total, byStatus, byPriority, byCompany, recent, activity, workloadRows, unassignedCount, escalatedCount, assigned, unassigned, escalated] = await Promise.all([
     prisma.issue.count({ where }),
     prisma.issue.groupBy({ by: ["status"], where, _count: true }),
@@ -21,7 +25,7 @@ export async function getDashboard(actor: Actor, companyId?: string) {
     prisma.issue.groupBy({ by: ["companyId"], where, _count: true }),
     prisma.issue.findMany({ where, include: cardInclude, orderBy: { updatedAt: "desc" }, take: 8 }),
     prisma.activityLog.findMany({
-      where: companyId ? { issue: { companyId } } : {},
+      where: { issue: { AND: [companyId ? { companyId } : {}, scope] } },
       include: { issue: { select: { id: true, number: true, title: true, company: { select: { key: true } } } } },
       orderBy: { createdAt: "desc" },
       take: 8,
@@ -37,7 +41,7 @@ export async function getDashboard(actor: Actor, companyId?: string) {
   for (const row of byStatus) statusCounts[row.status] = row._count;
   const priorityCounts = Object.fromEntries(PRIORITIES.map((priority) => [priority, 0]));
   for (const row of byPriority) priorityCounts[row.priority] = row._count;
-  const companies = await prisma.company.findMany({ select: { id: true, name: true, key: true } });
+  const companies = await prisma.company.findMany({ where: companyScopeWhere(actor), select: { id: true, name: true, key: true } });
   const companyName = new Map(companies.map((company) => [company.id, company]));
   const users = await prisma.user.findMany({ select: { id: true, name: true } });
   const userName = new Map(users.map((user) => [user.id, user.name]));

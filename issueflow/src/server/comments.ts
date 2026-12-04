@@ -9,7 +9,7 @@ import { notifyParticipants } from "@/server/participants";
 
 export async function addComment(actor: Actor, issueId: string, body: unknown) {
   assertCan(actor, "comment.create");
-  const issue = await assertIssue(issueId);
+  const issue = await assertIssue(issueId, actor);
   if (issue.archivedAt) throw new AppError(400, "VALIDATION_ERROR", "Archived issues do not accept comments");
   const input = parseBody(commentSchema, body);
   const key = formatIssueKey(issue.company.key, issue.number);
@@ -34,7 +34,7 @@ export async function addComment(actor: Actor, issueId: string, body: unknown) {
 export async function deleteComment(actor: Actor, commentId: string) {
   const comment = await prisma.comment.findUnique({ where: { id: commentId } });
   if (!comment) throw new AppError(404, "NOT_FOUND", "Comment not found");
-  await assertIssue(comment.issueId);
+  await assertIssue(comment.issueId, actor);
   const own = comment.authorId === actor.id;
   if (!own && !can(actor, "comment.delete")) throw forbidden();
   await prisma.$transaction(async (tx) => {

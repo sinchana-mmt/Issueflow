@@ -11,7 +11,8 @@ import { createIssue, deleteIssue, getIssue, issuesFromRequest, updateIssue } fr
 import { listNotifications, markRead } from "@/server/reminders";
 import { buildWorkbook, exportIssues } from "@/server/reports";
 import { settingsView, updateSettings } from "@/server/settings";
-import { createShareLink, revokeShareLink } from "@/server/share";
+import { addShareRecipient, createShareLink, removeShareRecipient, revokeShareLink } from "@/server/share";
+import { grantCompanyAccess, listCompanyAccess, revokeCompanyAccess } from "@/server/company-access";
 import { changeOwnPassword, createUser, deleteUser, getEmployee, listPeople, listUsers, updateUser } from "@/server/users";
 import { prisma } from "@/lib/prisma";
 import { assertCan } from "@/server/access";
@@ -32,16 +33,21 @@ const routes: Route[] = [
   { method: "PATCH", pattern: "users/:id", handle: (actor, request, params) => readJson(request).then((body) => updateUser(actor, params.id, body)) },
   { method: "DELETE", pattern: "users/:id", handle: (actor, _request, params) => deleteUser(actor, params.id) },
   { method: "POST", pattern: "users/me/password", handle: (actor, request) => readJson(request).then((body) => changeOwnPassword(actor, body)) },
-  { method: "GET", pattern: "companies", handle: (_actor, request) => listCompanies(new URL(request.url).searchParams.get("q") || "") },
+  { method: "GET", pattern: "companies", handle: (actor, request) => listCompanies(new URL(request.url).searchParams.get("q") || "", actor) },
   { method: "POST", pattern: "companies", handle: (actor, request) => readJson(request).then((body) => createCompany(actor, body)) },
-  { method: "GET", pattern: "companies/:id", handle: (_actor, _request, params) => getCompany(params.id) },
+  { method: "GET", pattern: "companies/:id", handle: (actor, _request, params) => getCompany(params.id, actor) },
   { method: "PATCH", pattern: "companies/:id", handle: (actor, request, params) => readJson(request).then((body) => updateCompany(actor, params.id, body)) },
   { method: "DELETE", pattern: "companies/:id", handle: (actor, _request, params) => deleteCompany(actor, params.id) },
   { method: "POST", pattern: "companies/:id/share-links", handle: (actor, request, params) => readJson(request).then((body) => createShareLink(actor, params.id, body)) },
   { method: "POST", pattern: "share-links/:id/revoke", handle: (actor, _request, params) => revokeShareLink(actor, params.id) },
+  { method: "GET", pattern: "companies/:id/access", handle: (actor, _request, params) => listCompanyAccess(actor, params.id) },
+  { method: "POST", pattern: "companies/:id/access", handle: (actor, request, params) => readJson(request).then((body) => grantCompanyAccess(actor, params.id, (body as { userId: string }).userId)) },
+  { method: "DELETE", pattern: "companies/:id/access/:userId", handle: (actor, _request, params) => revokeCompanyAccess(actor, params.id, params.userId) },
+  { method: "POST", pattern: "share-links/:id/recipients", handle: (actor, request, params) => readJson(request).then((body) => addShareRecipient(actor, params.id, (body as { email: string }).email)) },
+  { method: "DELETE", pattern: "share-links/:id/recipients/:recipientId", handle: (actor, _request, params) => removeShareRecipient(actor, params.id, params.recipientId) },
   { method: "GET", pattern: "issues", handle: (actor, request) => issuesFromRequest(actor, queryRecord(request)) },
   { method: "POST", pattern: "issues", handle: (actor, request) => readJson(request).then((body) => createIssue(actor, body)) },
-  { method: "GET", pattern: "issues/:id", handle: (_actor, _request, params) => getIssue(params.id) },
+  { method: "GET", pattern: "issues/:id", handle: (actor, _request, params) => getIssue(params.id, actor) },
   { method: "PATCH", pattern: "issues/:id", handle: (actor, request, params) => readJson(request).then((body) => updateIssue(actor, params.id, body)) },
   { method: "DELETE", pattern: "issues/:id", handle: (actor, _request, params) => deleteIssue(actor, params.id) },
   { method: "POST", pattern: "issues/:id/assign", handle: (actor, request, params) => readJson(request).then((body) => assignIssue(actor, params.id, body)) },
@@ -59,7 +65,7 @@ const routes: Route[] = [
     return fileResponse(file.fileName, file.mimeType, bytes);
   } },
   { method: "DELETE", pattern: "attachments/:id", handle: (actor, _request, params) => deleteAttachment(actor, params.id) },
-  { method: "GET", pattern: "issues/:id/activity", handle: (_actor, _request, params) => getIssue(params.id).then((issue) => issue.activity) },
+  { method: "GET", pattern: "issues/:id/activity", handle: (actor, _request, params) => getIssue(params.id, actor).then((issue) => issue.activity) },
   { method: "GET", pattern: "notifications", handle: (actor) => listNotifications(actor) },
   { method: "POST", pattern: "notifications/read", handle: (actor, request) => readJson(request).then((body) => markRead(actor, body as { id?: string; all?: boolean })) },
   { method: "GET", pattern: "filters", handle: (actor) => listFilters(actor) },

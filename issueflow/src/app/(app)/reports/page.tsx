@@ -12,7 +12,7 @@ export default async function ReportsPage() {
   const actor = await getActor();
   if (!actor) redirect("/login");
   if (!can(actor, "report.read")) redirect("/");
-  const context = await companyContext();
+  const context = await companyContext(actor);
   const data = await reportSummary(actor, context.companyId || undefined);
   const company = context.companyId ? `&companyId=${context.companyId}` : "";
   return (

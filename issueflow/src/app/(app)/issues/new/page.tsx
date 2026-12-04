@@ -11,7 +11,7 @@ export default async function NewIssuePage() {
   const actor = await getActor();
   if (!actor) redirect("/login");
   if (!can(actor, "issue.create")) redirect("/issues");
-  const [context, people] = await Promise.all([companyContext(), listPeople()]);
+  const [context, people] = await Promise.all([companyContext(actor), listPeople()]);
   const active = context.companies.filter((company) => !company.archivedAt);
   return (
     <div className="space-y-4">

@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { RecipientGate } from "@/components/recipient-gate";
+import { AppError } from "@/lib/errors";
 import { PRIORITY_LABEL, STATUS_LABEL } from "@/lib/constants";
 import { shareIssueList } from "@/server/share";
 
@@ -26,7 +28,8 @@ export default async function ShareHome({ params }: { params: Promise<{ token: s
         </div>
       </main>
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof AppError && error.code === "RECIPIENT_REQUIRED") return <RecipientGate token={token} />;
     notFound();
   }
 }

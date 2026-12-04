@@ -1,8 +1,10 @@
+import { cookies } from "next/headers";
 import { AppError, forbidden } from "@/lib/errors";
 import { formatIssueKey } from "@/lib/keys";
 import type { Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { hashShareToken, newShareToken } from "@/lib/share-token";
+import { shareCookieName, signRecipientCookie, verifyRecipientCookie } from "@/lib/share-recipient";
 import type { SharePermission } from "@/lib/constants";
 import { commentSchema, parseBody, shareCreateSchema } from "@/lib/validators";
 import { assertCan, assertCompany, audit, writeActivity } from "@/server/access";
@@ -21,9 +23,10 @@ export async function createShareLink(actor: Actor, companyId: string, body: unk
       permission: input.permission,
       expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
       createdById: actor.id,
+      recipients: input.recipients?.length ? { create: input.recipients.map((email) => ({ email })) } : undefined,
     },
   });
-  await audit(actor.id, "share.create", "shareLink", link.id, `${company.key} ${input.permission}`);
+  await audit(actor.id, "share.create", "shareLink", link.id, `${company.key} ${input.permission}${input.recipients?.length ? ` (${input.recipients.length} recipients)` : ""}`);
   return { id: link.id, token, permission: link.permission, expiresAt: link.expiresAt?.toISOString() ?? null };
 }
 
@@ -36,10 +39,33 @@ export async function revokeShareLink(actor: Actor, linkId: string) {
   return { revoked: true };
 }
 
+export async function addShareRecipient(actor: Actor, shareLinkId: string, email: string) {
+  assertCan(actor, "share.manage");
+  const link = await prisma.shareLink.findUnique({ where: { id: shareLinkId } });
+  if (!link) throw new AppError(404, "NOT_FOUND", "Share link not found");
+  const clean = email.trim().toLowerCase();
+  const recipient = await prisma.shareLinkRecipient.upsert({
+    where: { shareLinkId_email: { shareLinkId, email: clean } },
+    update: {},
+    create: { shareLinkId, email: clean },
+  });
+  await audit(actor.id, "share.recipient.add", "shareLink", link.id, clean);
+  return { id: recipient.id, email: recipient.email };
+}
+
+export async function removeShareRecipient(actor: Actor, shareLinkId: string, recipientId: string) {
+  assertCan(actor, "share.manage");
+  const recipient = await prisma.shareLinkRecipient.findFirst({ where: { id: recipientId, shareLinkId } });
+  if (!recipient) throw new AppError(404, "NOT_FOUND", "Recipient not found");
+  await prisma.shareLinkRecipient.delete({ where: { id: recipient.id } });
+  await audit(actor.id, "share.recipient.remove", "shareLink", shareLinkId, recipient.email);
+  return { removed: true };
+}
+
 export async function resolveShareLink(token: string) {
   const link = await prisma.shareLink.findUnique({
     where: { tokenHash: hashShareToken(token) },
-    include: { company: true },
+    include: { company: true, recipients: { select: { email: true } } },
   });
   if (!link || link.revokedAt || (link.expiresAt && link.expiresAt.getTime() < Date.now())) {
     throw forbidden("This link is no longer valid");
@@ -47,8 +73,36 @@ export async function resolveShareLink(token: string) {
   return link;
 }
 
-export async function shareIssueList(token: string) {
+type ResolvedShareLink = Awaited<ReturnType<typeof resolveShareLink>>;
+
+/**
+ * The gate every visitor-facing share route goes through. A link with no
+ * recipients behaves exactly as before — open to anyone holding the URL. A
+ * link with recipients is additionally locked to those email addresses: the
+ * visitor must have already verified one (POST /api/share/[token]/verify,
+ * see verifyShareRecipient below) before this passes.
+ */
+export async function assertShareAccess(token: string): Promise<ResolvedShareLink> {
   const link = await resolveShareLink(token);
+  if (link.recipients.length === 0) return link;
+  const store = await cookies();
+  const cookieValue = store.get(shareCookieName(link.tokenHash))?.value;
+  const email = verifyRecipientCookie(cookieValue, link.tokenHash);
+  const isRecipient = email != null && link.recipients.some((recipient) => recipient.email === email);
+  if (!isRecipient) throw new AppError(401, "RECIPIENT_REQUIRED", "Enter your email to continue");
+  return link;
+}
+
+export async function verifyShareRecipient(token: string, email: string) {
+  const link = await resolveShareLink(token);
+  const clean = email.trim().toLowerCase();
+  const match = link.recipients.some((recipient) => recipient.email === clean);
+  if (!match) throw forbidden("That email is not on the list for this link. Ask whoever shared it with you to add it.");
+  return { cookieName: shareCookieName(link.tokenHash), cookieValue: signRecipientCookie(link.tokenHash, clean) };
+}
+
+export async function shareIssueList(token: string) {
+  const link = await assertShareAccess(token);
   const issues = await prisma.issue.findMany({
     where: { companyId: link.companyId, archivedAt: null },
     orderBy: { updatedAt: "desc" },
@@ -70,7 +124,7 @@ export async function shareIssueList(token: string) {
 }
 
 export async function shareIssue(token: string, issueId: string) {
-  const link = await resolveShareLink(token);
+  const link = await assertShareAccess(token);
   const issue = await prisma.issue.findFirst({
     where: { id: issueId, companyId: link.companyId },
     include: {
@@ -112,7 +166,7 @@ function allow(permission: SharePermission, needed: SharePermission) {
 }
 
 export async function shareComment(token: string, issueId: string, body: unknown) {
-  const link = await resolveShareLink(token);
+  const link = await assertShareAccess(token);
   if (!allow(link.permission, "COMMENT")) throw forbidden("This link cannot add comments");
   const issue = await prisma.issue.findFirst({ where: { id: issueId, companyId: link.companyId }, include: { company: { select: { key: true } } } });
   if (!issue || issue.archivedAt) throw new AppError(404, "NOT_FOUND", "Issue not found");
@@ -127,7 +181,7 @@ export async function shareComment(token: string, issueId: string, body: unknown
 }
 
 export async function shareUpload(token: string, issueId: string, file: File, authorName: string) {
-  const link = await resolveShareLink(token);
+  const link = await assertShareAccess(token);
   if (!allow(link.permission, "UPLOAD")) throw forbidden("This link cannot upload files");
   const issue = await prisma.issue.findFirst({ where: { id: issueId, companyId: link.companyId } });
   if (!issue || issue.archivedAt) throw new AppError(404, "NOT_FOUND", "Issue not found");

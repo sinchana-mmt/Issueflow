@@ -10,8 +10,8 @@ Full docs live in [`docs/`](docs/):
 |---|---|
 | [`docs/architecture.md`](docs/architecture.md) | How the app is layered, request flow, the dependency list and what each one is for |
 | [`docs/data-model.md`](docs/data-model.md) | Every database table, its fields, relations, and which feature owns it |
-| [`docs/permissions.md`](docs/permissions.md) | The 4 roles × 18 actions matrix, and the record-level rules on top of it |
-| [`docs/features.md`](docs/features.md) | Walkthrough of every feature: issues, companies, comments, share links, reminders, exports, backups |
+| [`docs/permissions.md`](docs/permissions.md) | The 4 roles × 18 actions matrix, per-company employee access, and the record-level rules on top of both |
+| [`docs/features.md`](docs/features.md) | Walkthrough of every feature: issues, companies, employee access, comments, share links (incl. named-recipient gating), reminders, exports, backups |
 | [`docs/api.md`](docs/api.md) | Every HTTP endpoint, method, auth requirement, and what it does |
 | [`docs/known-issues.md`](docs/known-issues.md) | Dead code, gaps, and things to fix before relying on this in production |
 
@@ -19,7 +19,7 @@ This README is the map. Start here, then jump to the file above that answers you
 
 ## What it actually does, in one paragraph
 
-Staff (role: SUPERADMIN / ADMIN / HANDLER / VIEWER) log into a shared internal app, create issues against a customer company, assign and escalate them to each other, track status through a fixed workflow, comment, attach files, and export reports. A customer never gets an account — instead an admin generates a tokenized link scoped to one company and a permission level (read / comment / upload), and the customer visits that link in a browser with no login at all. Staff decide, per comment, whether a reply goes out on that link or stays internal.
+Staff (role: SUPERADMIN / ADMIN / HANDLER / VIEWER) log into a shared internal app, create issues against a customer company, assign and escalate them to each other, track status through a fixed workflow, comment, attach files, and export reports. SUPERADMIN and ADMIN see every customer company; a HANDLER or VIEWER sees only the companies an admin has explicitly granted them. A customer never gets an account — instead an admin generates a tokenized link scoped to one company and a permission level (read / comment / upload), optionally restricted to named email addresses, and the customer visits that link in a browser with no login at all. Staff decide, per comment, whether a reply goes out on that link or stays internal.
 
 ## Quick start (Docker — the supported path)
 
@@ -98,6 +98,14 @@ Full details: [`docs/features.md#backups`](docs/features.md#backups-reminders-wo
 ## Reminders
 
 In-app only (no email/SMS) — see [`docs/features.md#reminders`](docs/features.md#backups-reminders-worker). Runs every `REMINDER_CRON` (default every 15 minutes), notifying the assignee and reporter when a due date is tomorrow, today, or overdue, in the organization's configured timezone (Settings page). Reminders never change status, assignee, or priority — informational only.
+
+## Security
+
+- **Secrets never leave this machine by default.** `.env` is excluded from both git (`.gitignore`) and the Docker build context (`.dockerignore`) — only `.env.example`, which holds placeholders, is tracked or copied into the image. Never commit a real `.env`, and never paste its contents anywhere outside your own `.env` file.
+- **Security response headers** are set site-wide in [`next.config.ts`](next.config.ts): a Content-Security-Policy, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Strict-Transport-Security`. See [`docs/known-issues.md`](docs/known-issues.md) for the one documented tradeoff (`'unsafe-inline'` for a handful of inline styles/scripts).
+- **Per-company employee access** restricts what a HANDLER or VIEWER can see to companies an admin has granted them — default-deny, enforced at the data layer, not just hidden in the UI. See [`docs/permissions.md`](docs/permissions.md#per-company-access-companyaccess).
+- **Share links** are capability tokens (32 random bytes, stored only as a SHA-256 hash) that can additionally be restricted to named email recipients, each verified before any content is reachable. See [`docs/features.md#share-links`](docs/features.md#share-links).
+- The public, unauthenticated endpoints (`/api/health`, and the three `/api/share/[token]/...` routes) are rate-limited; everything under `/api/v1` requires a signed-in session.
 
 ## Repository layout
 

@@ -45,6 +45,16 @@ export async function getEmployee(userId: string) {
     orderBy: { updatedAt: "desc" },
     take: 30,
   });
+  // Admin/Superadmin always see every company (see hasFullCompanyAccess), so
+  // this list is only meaningful — and only shown — for Handler/Viewer.
+  const grants =
+    user.role === "HANDLER" || user.role === "VIEWER"
+      ? await prisma.companyAccess.findMany({
+          where: { userId },
+          include: { company: { select: { id: true, name: true, key: true } } },
+          orderBy: { company: { name: "asc" } },
+        })
+      : [];
   return {
     ...serializeUser(user),
     assigned: issues.map((issue) => ({
@@ -54,6 +64,7 @@ export async function getEmployee(userId: string) {
       status: issue.status,
       priority: issue.priority,
     })),
+    accessibleCompanies: grants.map((grant) => ({ id: grant.company.id, name: grant.company.name, key: grant.company.key })),
   };
 }
 

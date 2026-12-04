@@ -1,11 +1,12 @@
 import type { Workbook } from "exceljs";
+import type { Prisma } from "@prisma/client";
 import { MAX_EXPORT_ROWS } from "@/lib/constants";
 import { AppError } from "@/lib/errors";
 import { formatIssueKey } from "@/lib/keys";
 import { issueOrder, issueWhere, parseIssueQuery } from "@/lib/issue-query";
 import type { Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import { assertCan, audit } from "@/server/access";
+import { assertCan, audit, issueCompanyScopeWhere } from "@/server/access";
 import { getDashboard } from "@/server/dashboard";
 
 const include = {
@@ -22,7 +23,7 @@ const include = {
 
 export async function reportSummary(actor: Actor, companyId?: string) {
   const dashboard = await getDashboard(actor, companyId);
-  const where = { archivedAt: null, ...(companyId ? { companyId } : {}) };
+  const where: Prisma.IssueWhereInput = { AND: [{ archivedAt: null, ...(companyId ? { companyId } : {}) }, issueCompanyScopeWhere(actor)] };
   const closed = await prisma.issue.findMany({
     where: { ...where, closedAt: { not: null } },
     select: { closedAt: true, createdAt: true },
@@ -52,7 +53,7 @@ export async function reportSummary(actor: Actor, companyId?: string) {
 export async function exportIssues(actor: Actor, source: Record<string, string | string[] | undefined>) {
   assertCan(actor, "export");
   const query = parseIssueQuery(source, { page: 1, pageSize: MAX_EXPORT_ROWS });
-  const where = issueWhere(query, actor.id);
+  const where: Prisma.IssueWhereInput = { AND: [issueWhere(query, actor.id), issueCompanyScopeWhere(actor)] };
   const total = await prisma.issue.count({ where });
   if (total > MAX_EXPORT_ROWS) {
     throw new AppError(400, "VALIDATION_ERROR", `Narrow the export to ${MAX_EXPORT_ROWS} issues or fewer. This selection has ${total}.`);
