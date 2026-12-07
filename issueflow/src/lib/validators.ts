@@ -62,10 +62,34 @@ export const companyPatchSchema = z.object({
   archived: z.boolean().optional(),
 });
 
+// Either YYYY-MM-DDTHH:mm from a datetime-local input (organisation timezone) or a full ISO time.
+const reportedAt = z.string().trim().min(16).max(40);
+
+export const branchCode = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9][A-Z0-9-]{0,19}$/, "Use 1–20 letters, numbers, or hyphens");
+
+export const branchCreateSchema = z.object({
+  code: branchCode,
+  name: z.string().trim().min(1).max(120),
+  contact: z.string().trim().max(500).optional().nullable(),
+});
+
+export const branchPatchSchema = z.object({
+  code: branchCode.optional(),
+  name: z.string().trim().min(1).max(120).optional(),
+  contact: z.string().trim().max(500).nullable().optional(),
+  archived: z.boolean().optional(),
+});
+
 export const issueCreateSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().max(100_000).optional().nullable(),
   companyId: z.string().min(1),
+  branchId: z.string().min(1).nullable().optional(),
+  reportedAt: reportedAt.nullable().optional(),
   status: z.enum(ISSUE_STATUSES).default("OPEN"),
   priority: z.enum(PRIORITIES).default("P3"),
   assigneeId: z.string().min(1).nullable().optional(),
@@ -78,6 +102,8 @@ export const issuePatchSchema = z.object({
   status: z.enum(ISSUE_STATUSES).optional(),
   priority: z.enum(PRIORITIES).optional(),
   dueDate: due.nullable().optional(),
+  branchId: z.string().min(1).nullable().optional(),
+  reportedAt: reportedAt.optional(),
   archived: z.boolean().optional(),
   updatedAt: z.string().min(10).max(40).optional(),
 });
@@ -99,11 +125,6 @@ export const commentSchema = z.object({
   internal: z.boolean().optional(),
 });
 
-export const filterSchema = z.object({
-  name: z.string().trim().min(1).max(80),
-  queryString: z.string().max(2000),
-});
-
 export const settingsSchema = z.object({
   organizationName: z.string().trim().min(1).max(80),
   timezone: z.string().trim().min(1).max(80),
@@ -115,10 +136,18 @@ export const shareCreateSchema = z.object({
   // Leave empty for the old behaviour (anyone holding the link can open it).
   // Provide one or more addresses to require a matching email before it opens.
   recipients: z.array(z.string().trim().toLowerCase().email()).max(50).optional(),
+  // Generate a one-time access code that visitors must enter as well.
+  accessCode: z.boolean().optional(),
 });
 
 export const shareRecipientSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
+});
+
+// What a visitor submits to open a gated link: the email, the code, or both, depending on the link.
+export const shareVerifySchema = z.object({
+  email: z.string().trim().toLowerCase().email().optional(),
+  code: z.string().trim().max(32).optional(),
 });
 
 export function parseBody<T>(schema: z.ZodType<T>, value: unknown): T {

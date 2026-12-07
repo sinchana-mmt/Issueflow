@@ -1,21 +1,24 @@
 import type { Prisma } from "@prisma/client";
 import { ISSUE_STATUSES, PRIORITIES } from "@/lib/constants";
 import { parseIssueKey } from "@/lib/keys";
+import { dayEndInZone, dayStartInZone } from "@/lib/timezone";
 
 export type IssueListQuery = {
   q?: string;
   companyId?: string;
+  branchId?: string;
   status: string[];
   priority: string[];
   assigneeId?: string;
   reporterId?: string;
   escalatedToId?: string;
+  /** Reported-on range (YYYY-MM-DD, organisation timezone). The parameter names predate reportedAt. */
   createdFrom?: string;
   createdTo?: string;
   closedFrom?: string;
   closedTo?: string;
   unassigned: boolean;
-  sort: "createdAt" | "updatedAt" | "priority" | "dueDate" | "number";
+  sort: "reportedAt" | "updatedAt" | "priority" | "dueDate" | "number";
   dir: "asc" | "desc";
   page: number;
   pageSize: number;
@@ -41,8 +44,9 @@ export function parseIssueQuery(
 ): IssueListQuery {
   const page = Math.max(1, Number(one(input.page) || defaults.page || 1) || 1);
   const pageSize = Math.min(100, Math.max(1, Number(one(input.pageSize) || defaults.pageSize || 25) || 25));
-  const sortValue = one(input.sort);
-  const sort = sortValue === "createdAt" || sortValue === "updatedAt" || sortValue === "priority" || sortValue === "dueDate" || sortValue === "number"
+  // "createdAt" is the old name of the reported-date sort; keep old links working.
+  const sortValue = one(input.sort) === "createdAt" ? "reportedAt" : one(input.sort);
+  const sort = sortValue === "reportedAt" || sortValue === "updatedAt" || sortValue === "priority" || sortValue === "dueDate" || sortValue === "number"
     ? sortValue
     : defaults.sort || "updatedAt";
   const dirValue = one(input.dir);
@@ -52,6 +56,7 @@ export function parseIssueQuery(
   return {
     q: one(input.q) || undefined,
     companyId: one(input.companyId) === "all" ? undefined : one(input.companyId) || defaults.companyId,
+    branchId: one(input.branchId) || undefined,
     status: many(input.status).filter((status) => (ISSUE_STATUSES as readonly string[]).includes(status)),
     priority: many(input.priority).filter((priority) => (PRIORITIES as readonly string[]).includes(priority)),
     assigneeId: one(input.assigneeId) || defaults.assigneeId,
@@ -72,18 +77,25 @@ export function parseIssueQuery(
   };
 }
 
-function dayStart(value: string) {
-  return new Date(`${value}T00:00:00.000Z`);
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Day filters cover whole calendar days in the organisation's timezone: "from 5 Dec"
+ * in Asia/Kolkata starts at 4 Dec 18:30 UTC. Malformed dates are ignored.
+ */
+function dayRange(from: string | undefined, to: string | undefined, timeZone: string) {
+  const start = from && DAY.test(from) ? dayStartInZone(from, timeZone) : undefined;
+  const end = to && DAY.test(to) ? dayEndInZone(to, timeZone) : undefined;
+  if (!start && !end) return undefined;
+  return { ...(start ? { gte: start } : {}), ...(end ? { lte: end } : {}) };
 }
 
-function dayEnd(value: string) {
-  return new Date(`${value}T23:59:59.999Z`);
-}
-
-export function issueWhere(query: IssueListQuery, actorId?: string): Prisma.IssueWhereInput {
+export function issueWhere(query: IssueListQuery, actorId?: string, timeZone = "UTC"): Prisma.IssueWhereInput {
   const where: Prisma.IssueWhereInput = {};
   if (query.ids.length) where.id = { in: query.ids };
   if (query.companyId) where.companyId = query.companyId;
+  if (query.branchId === "none") where.branchId = null;
+  else if (query.branchId) where.branchId = query.branchId;
   if (query.status.length > 0) where.status = { in: query.status as never };
   if (query.priority.length > 0) where.priority = { in: query.priority as never };
   if (query.unassigned) where.assigneeId = null;
@@ -94,18 +106,10 @@ export function issueWhere(query: IssueListQuery, actorId?: string): Prisma.Issu
   if (query.escalatedToId) where.escalatedToId = query.escalatedToId;
   if (query.archived === "active") where.archivedAt = null;
   if (query.archived === "archived") where.archivedAt = { not: null };
-  if (query.createdFrom || query.createdTo) {
-    where.createdAt = {
-      ...(query.createdFrom ? { gte: dayStart(query.createdFrom) } : {}),
-      ...(query.createdTo ? { lte: dayEnd(query.createdTo) } : {}),
-    };
-  }
-  if (query.closedFrom || query.closedTo) {
-    where.closedAt = {
-      ...(query.closedFrom ? { gte: dayStart(query.closedFrom) } : {}),
-      ...(query.closedTo ? { lte: dayEnd(query.closedTo) } : {}),
-    };
-  }
+  const reported = dayRange(query.createdFrom, query.createdTo, timeZone);
+  if (reported) where.reportedAt = reported;
+  const closed = dayRange(query.closedFrom, query.closedTo, timeZone);
+  if (closed) where.closedAt = closed;
   if (query.q) {
     const key = parseIssueKey(query.q);
     const text = { contains: query.q, mode: "insensitive" as const };
@@ -115,6 +119,8 @@ export function issueWhere(query: IssueListQuery, actorId?: string): Prisma.Issu
       { company: { name: text } },
       { company: { key: text } },
       { company: { compId: text } },
+      { branch: { name: text } },
+      { branch: { code: text } },
       { reporter: { name: text } },
       { assignee: { name: text } },
       ...(key ? [{ company: { key: key.companyKey }, number: key.number }] : []),
@@ -123,7 +129,10 @@ export function issueWhere(query: IssueListQuery, actorId?: string): Prisma.Issu
   return where;
 }
 
-export function issueOrder(query: IssueListQuery): Prisma.IssueOrderByWithRelationInput {
-  if (query.sort === "dueDate") return { dueDate: { sort: query.dir, nulls: "last" } };
-  return { [query.sort]: query.dir };
+/** Sort order with the id as a tiebreaker, so pages never repeat or skip rows that share a sort value. */
+export function issueOrder(query: IssueListQuery): Prisma.IssueOrderByWithRelationInput[] {
+  const primary: Prisma.IssueOrderByWithRelationInput = query.sort === "dueDate"
+    ? { dueDate: { sort: query.dir, nulls: "last" } }
+    : { [query.sort]: query.dir };
+  return [primary, { id: "asc" }];
 }

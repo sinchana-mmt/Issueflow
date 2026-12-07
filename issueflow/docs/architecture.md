@@ -21,7 +21,6 @@
 | Test runner (unit) | Vitest | `^3.2.7` |
 | Test runner (e2e) | Playwright | `^1.65.1` |
 
-**Installed but unused:** `@dnd-kit/*` (core, sortable, utilities). These were pulled in for a drag-and-drop Kanban board. The only consumer, [`src/app/(app)/board/page.tsx`](../src/app/(app)/board/page.tsx), is a 5-line redirect stub (`redirect("/issues")`). No component imports `@dnd-kit` anywhere (`grep -rl "@dnd-kit" src/` returns nothing). Safe to remove from `package.json` if you don't plan to rebuild the board. See [`known-issues.md`](known-issues.md).
 
 ## Request flow
 
@@ -99,11 +98,15 @@ A separate Node process (its own Dockerfile command, its own container) running 
 | `due-reminders` | `REMINDER_CRON` (default `*/15 * * * *`) | `runDueReminders()` in [`server/reminders.ts`](../src/server/reminders.ts) |
 | `daily-backup` | `BACKUP_CRON` (default `15 2 * * *`) | `runBackup()` in [`server/backup.ts`](../src/server/backup.ts) |
 
-The worker also runs a bare `http.createServer` on port 8081 for Docker's healthcheck (`/health`) — unrelated to the main app's port 3000.
+The worker also runs a bare `http.createServer` on port 8081 for Docker's healthcheck (`/health`). The app container listens on 3000 internally; Compose publishes it on host port **3001**. Nothing in the code hardcodes a port: trusted origins and cookie security derive from `BETTER_AUTH_URL`.
+
+Both the app (`src/instrumentation.ts`) and the worker call `assertProductionSecrets()` ([`lib/startup-checks.ts`](../src/lib/startup-checks.ts)) at startup and refuse to run in production with a short, placeholder or build-time `BETTER_AUTH_SECRET`. Both containers run as the non-root `node` user.
 
 ## Environment / config
 
-All runtime env reads go through one module, [`src/lib/env.ts`](../src/lib/env.ts), which throws a clear error for anything required (`DATABASE_URL`, `BETTER_AUTH_SECRET`) and defaults the rest. Nothing reads `process.env` directly elsewhere, which keeps every default documented in one place.
+All runtime env reads go through one module, [`src/lib/env.ts`](../src/lib/env.ts), which throws a clear error for anything required (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`) and defaults the rest (backup keep counts, `ATTACHMENT_BACKUP_DAYS`, `COMPANY_STORAGE_LIMIT_MB`, `TRUSTED_PROXY`).
+
+Dates: everything stored is UTC; [`src/lib/timezone.ts`](../src/lib/timezone.ts) converts to and from the organisation timezone (`AppSetting.timezone`) for filters, display, reports and import. Nothing reads `process.env` directly elsewhere, which keeps every default documented in one place.
 
 ## Styling
 

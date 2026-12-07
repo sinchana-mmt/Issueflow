@@ -10,11 +10,13 @@ export function ShareComposer({
   issueId,
   canComment,
   canUpload,
+  askName,
 }: {
   token: string;
   issueId: string;
   canComment: boolean;
   canUpload: boolean;
+  askName: boolean;
 }) {
   const router = useRouter();
   const [error, setError] = useState("");
@@ -38,7 +40,7 @@ export function ShareComposer({
             setError(reason instanceof Error ? reason.message : "Could not send the comment");
           }
         }}>
-          <Field label="Your name"><Input name="authorName" required /></Field>
+          {askName ? <Field label="Your name"><Input name="authorName" required /></Field> : null}
           <Textarea name="body" required placeholder="Comment" />
           <Button type="submit">Comment</Button>
         </form>
@@ -58,7 +60,7 @@ export function ShareComposer({
             setError(reason instanceof Error ? reason.message : "Could not upload the file");
           }
         }}>
-          <Field label="Your name"><Input name="authorName" required /></Field>
+          {askName ? <Field label="Your name"><Input name="authorName" required /></Field> : null}
           <Input name="file" type="file" required />
           <Button type="submit">Upload</Button>
         </form>

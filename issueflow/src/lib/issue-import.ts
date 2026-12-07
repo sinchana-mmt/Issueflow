@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import type { IssueStatus, Priority } from "@/lib/constants";
 import { AppError } from "@/lib/errors";
+import { zonedTime } from "@/lib/timezone";
 
 export const MAX_IMPORT_ROWS = 1000;
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -8,14 +9,20 @@ export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 export type ImportDraft = {
   row: number;
   title: string;
+  /** Customer-visible: the issue text and details only. */
   description: string;
+  /** Staff-only: contact, solution, comments and the original cell text, saved as one internal comment. */
+  note: string;
   status: IssueStatus;
   priority: Priority;
-  createdAt: Date | null;
+  /** When the customer reported it (organisation timezone). null = use the import time. */
+  reportedAt: Date | null;
+  /** Branch code or name as written, matched against the company's branches on import. */
+  branch: string;
   warnings: string[];
 };
 
-type Field = "title" | "description" | "status" | "priority" | "customer" | "contact" | "date" | "solution" | "comments" | "frequency" | "slNo";
+type Field = "title" | "description" | "status" | "priority" | "customer" | "branch" | "contact" | "date" | "solution" | "comments" | "frequency" | "slNo";
 
 // Header text is compared lowercase with everything but letters/digits removed.
 const HEADER_ALIASES: Record<Field, string[]> = {
@@ -23,7 +30,8 @@ const HEADER_ALIASES: Record<Field, string[]> = {
   description: ["description", "details"],
   status: ["status"],
   priority: ["priority"],
-  customer: ["customer", "site", "sitecode"],
+  customer: ["customer"],
+  branch: ["branch", "branchcode", "site", "sitecode", "plant"],
   contact: ["personcontacted", "contact", "contactperson", "reportedby"],
   date: ["dateandtime", "date", "reported", "reportedon", "created"],
   solution: ["solution", "resolution"],
@@ -66,10 +74,14 @@ export function mapPriority(raw: string): { priority: Priority; warning?: string
   return { priority: "P3", warning: `Unrecognised priority "${raw}", imported as P3` };
 }
 
-// Real Excel dates arrive as Date objects. Text dates are dd/mm/yyyy, possibly
-// with trailing notes, an optional "(1:06pm)" time, or a doubled slash.
-export function parseDate(value: unknown): { date: Date | null; warning?: string } {
-  if (value instanceof Date) return Number.isNaN(value.getTime()) ? { date: null } : { date: value };
+// Real Excel dates arrive as Date objects whose UTC fields hold the wall time typed
+// in the sheet. Text dates are dd/mm/yyyy, possibly with trailing notes, an optional
+// "(1:06pm)" time, or a doubled slash. Both are read as wall time in the organisation's timezone.
+export function parseDate(value: unknown, timeZone = "UTC"): { date: Date | null; warning?: string } {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return { date: null };
+    return { date: zonedTime(value.getUTCFullYear(), value.getUTCMonth() + 1, value.getUTCDate(), value.getUTCHours(), value.getUTCMinutes(), timeZone) };
+  }
   const text = cellText(value);
   if (!text) return { date: null };
   const match = text.match(/(\d{1,2})\/+(\d{1,2})\/+(\d{4})/);
@@ -82,28 +94,37 @@ export function parseDate(value: unknown): { date: Date | null; warning?: string
     hour = Number(time[1]) % 12 + (time[3].toLowerCase() === "pm" ? 12 : 0);
     minute = Number(time[2]);
   }
-  const date = new Date(year, month - 1, day, hour, minute);
-  if (date.getMonth() !== month - 1 || date.getDate() !== day) {
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
     return { date: null, warning: `Invalid date "${text}", using the import time` };
   }
-  return { date };
+  return { date: zonedTime(year, month, day, hour, minute, timeZone) };
 }
 
-// Brackets that contain a digit, e.g. "Kaynes(K-01)" -> "K-01".
-function siteTag(customer: string) {
-  const tags = [...customer.matchAll(/\(([^()]*\d[^()]*)\)/g)].map((match) => match[1].trim().toUpperCase());
-  return [...new Set(tags)].join("/");
+// Site codes in brackets that contain a digit, e.g. "Kaynes(K-01)" -> ["K-01"].
+// Used as the branch when the sheet has no Branch column.
+export function siteTags(customer: string) {
+  return [...new Set([...customer.matchAll(/\(([^()]*\d[^()]*)\)/g)].map((match) => match[1].trim().toUpperCase()))];
 }
 
-function buildDescription(fields: Record<Field, string>, row: number, fullTitle: string | null) {
+// What the customer may read through a share link. Everything else goes into buildNote.
+function buildDescription(fields: Record<Field, string>, fullTitle: string | null) {
+  const parts: string[] = [];
+  if (fullTitle) parts.push(`### Issue (full text, the title was shortened)\n${fullTitle}`);
+  if (fields.description) parts.push(`### Details\n${fields.description}`);
+  return parts.join("\n\n");
+}
+
+export const NOTE_MARKER = "**Imported from Excel row:**";
+
+// Staff-only internal comment: contact person, solution, comments and where the row came from.
+function buildNote(fields: Record<Field, string>, row: number) {
   const lines: string[] = [];
   if (fields.customer) lines.push(`**Customer (as written):** ${fields.customer}`);
   if (fields.contact) lines.push(`**Contact person:** ${fields.contact}`);
   if (fields.date) lines.push(`**Reported (as written):** ${fields.date}`);
-  lines.push(`**Imported from Excel row:** ${row}${fields.slNo ? ` (Sl no ${fields.slNo.replace(/\.0$/, "")})` : ""}`);
+  lines.push(`${NOTE_MARKER} ${row}${fields.slNo ? ` (Sl no ${fields.slNo.replace(/\.0$/, "")})` : ""}`);
   const sections: [string, string][] = [
-    ["Issue (full text, the title was shortened)", fullTitle ?? ""],
-    ["Details", fields.description],
     ["Solution", fields.solution],
     ["Comments", fields.comments],
     ["Frequency", fields.frequency],
@@ -112,7 +133,7 @@ function buildDescription(fields: Record<Field, string>, row: number, fullTitle:
   return lines.join("\n");
 }
 
-export async function parseIssueWorkbook(bytes: Buffer): Promise<ImportDraft[]> {
+export async function parseIssueWorkbook(bytes: Buffer, timeZone = "UTC"): Promise<ImportDraft[]> {
   const workbook = new ExcelJS.Workbook();
   try {
     await workbook.xlsx.load(bytes as unknown as ExcelJS.Buffer);
@@ -140,22 +161,28 @@ export async function parseIssueWorkbook(bytes: Buffer): Promise<ImportDraft[]> 
       const warnings: string[] = [];
       const status = mapStatus(fields.status);
       const priority = mapPriority(fields.priority);
-      const date = parseDate(raw.date);
+      const date = parseDate(raw.date, timeZone);
       for (const warning of [status.warning, priority.warning, date.warning]) if (warning) warnings.push(warning);
       let title = fields.title;
       if (!title) {
         title = `Imported issue (row ${rowNumber})`;
         warnings.push("No issue text in this row, used a placeholder title");
       }
-      const tag = siteTag(fields.customer);
-      const fullTitle = tag ? `[${tag}] ${title}` : title;
+      let branch = fields.branch;
+      if (!branch) {
+        const tags = siteTags(fields.customer);
+        if (tags.length === 1) branch = tags[0];
+        else if (tags.length > 1) warnings.push(`Customer "${fields.customer}" names several sites (${tags.join(", ")}); no branch set`);
+      }
       drafts.push({
         row: rowNumber,
-        title: fullTitle.slice(0, 200),
-        description: buildDescription(fields, rowNumber, fullTitle.length > 200 ? title : null),
+        title: title.slice(0, 200),
+        description: buildDescription(fields, title.length > 200 ? title : null),
+        note: buildNote(fields, rowNumber),
         status: status.status,
         priority: priority.priority,
-        createdAt: date.date,
+        reportedAt: date.date,
+        branch,
         warnings,
       });
     }
@@ -179,7 +206,7 @@ function findHeader(sheet: ExcelJS.Worksheet) {
   return null;
 }
 
-export const TEMPLATE_HEADERS = ["Sl no", "Date and Time", "Customer", "Person contacted", "Issue", "Status", "Solution", "Comments", "frequency", "Priority"];
+export const TEMPLATE_HEADERS = ["Sl no", "Date and Time", "Customer", "Branch", "Person contacted", "Issue", "Status", "Solution", "Comments", "frequency", "Priority"];
 
 export async function buildImportTemplate() {
   const workbook = new ExcelJS.Workbook();
@@ -187,9 +214,11 @@ export async function buildImportTemplate() {
   sheet.addRow(TEMPLATE_HEADERS).font = { bold: true };
   sheet.columns = TEMPLATE_HEADERS.map((header) => ({ width: header === "Issue" || header === "Solution" ? 48 : 20 }));
   sheet.views = [{ state: "frozen", ySplit: 1 }];
+  const statusColumn = TEMPLATE_HEADERS.indexOf("Status") + 1;
+  const priorityColumn = TEMPLATE_HEADERS.indexOf("Priority") + 1;
   for (let row = 2; row <= MAX_IMPORT_ROWS + 1; row += 1) {
-    sheet.getCell(row, 6).dataValidation = { type: "list", allowBlank: true, formulae: ['"Open,Pending,In progress,Closed"'] };
-    sheet.getCell(row, 10).dataValidation = { type: "list", allowBlank: true, formulae: ['"P1,P2,P3,P4"'] };
+    sheet.getCell(row, statusColumn).dataValidation = { type: "list", allowBlank: true, formulae: ['"Open,Pending,In progress,Closed"'] };
+    sheet.getCell(row, priorityColumn).dataValidation = { type: "list", allowBlank: true, formulae: ['"P1,P2,P3,P4"'] };
   }
   const help = workbook.addWorksheet("Instructions");
   help.columns = [{ width: 22 }, { width: 90 }];
@@ -198,11 +227,12 @@ export async function buildImportTemplate() {
     ["Issue (required)", "One line describing the problem. Becomes the issue title (max 200 characters)."],
     ["Status", "Open, Pending, In progress or Closed. Blank means Open. Completed/Done also count as Closed."],
     ["Priority", "P1 (highest) to P4. Blank means P3."],
-    ["Date and Time", "When it was reported, as an Excel date or dd/mm/yyyy. Blank uses the import time."],
-    ["Customer", "Site code in brackets, for example Kaynes(K-01), is added to the title as [K-01]."],
-    ["Person contacted", "Customer contact. Saved in the description."],
-    ["Solution / Comments / frequency", "Saved in the description."],
-    ["Sl no", "Optional reference number. Saved in the description."],
+    ["Date and Time", "When the customer reported it, as an Excel date or dd/mm/yyyy (organisation timezone). Blank uses the import time."],
+    ["Branch", "Branch code or name of the chosen company, for example K-01. Unknown branches are listed as warnings."],
+    ["Customer", "As written. If Branch is blank, a site code in brackets, for example Kaynes(K-01), is used as the branch."],
+    ["Person contacted", "Customer contact. Saved in a staff-only comment."],
+    ["Solution / Comments / frequency", "Saved in a staff-only comment, never shown to the customer."],
+    ["Sl no", "Optional reference number. Saved in the staff-only comment."],
     ["", "Fill the Issues sheet from row 2 (up to 1000 rows), save as .xlsx, then upload it under Issues > Import issues from Excel."],
   ]);
   return Buffer.from(await workbook.xlsx.writeBuffer());

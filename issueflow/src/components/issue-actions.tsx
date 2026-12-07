@@ -5,9 +5,11 @@ import { useState } from "react";
 import { ISSUE_STATUSES, PRIORITIES, PRIORITY_LABEL, STATUS_LABEL } from "@/lib/constants";
 import { Eye, Lock } from "lucide-react";
 import { Badge, Button, Field, Input, Select, Textarea } from "@/components/ui";
+import { dateTimeInputValue, localDateTime } from "@/lib/timezone";
 import { send } from "@/lib/ui";
 
 type Person = { id: string; name: string };
+type BranchOption = { id: string; code: string; name: string };
 
 export function IssueActions({
   issue,
@@ -22,6 +24,8 @@ export function IssueActions({
   actorId,
   canDeleteAny,
   canDeleteFiles,
+  branches,
+  timeZone,
 }: {
   issue: {
     id: string;
@@ -30,11 +34,13 @@ export function IssueActions({
     status: string;
     priority: string;
     dueDate: string | null;
+    reportedAt: string;
+    branch: BranchOption | null;
     archivedAt: string | null;
     updatedAt: string;
     assignee: Person | null;
     comments: { id: string; body: string; authorName: string; authorId: string | null; createdAt: string; customer: boolean; internal: boolean }[];
-    attachments: { id: string; fileName: string; sizeBytes: number; mimeType: string; uploadedByName: string; uploadedById: string | null; createdAt: string }[];
+    attachments: { id: string; fileName: string; sizeBytes: number; mimeType: string; uploadedByName: string; uploadedById: string | null; createdAt: string; shareable: boolean }[];
   };
   people: Person[];
   canEdit: boolean;
@@ -47,7 +53,14 @@ export function IssueActions({
   actorId: string;
   canDeleteAny: boolean;
   canDeleteFiles: boolean;
+  /** Active branches of the issue's company. */
+  branches: BranchOption[];
+  /** Organisation timezone: reported date and comment times are shown in it. */
+  timeZone: string;
 }) {
+  const reportedInput = dateTimeInputValue(issue.reportedAt, timeZone);
+  // An archived branch is still shown for the issue that uses it.
+  const branchOptions = issue.branch && !branches.some((branch) => branch.id === issue.branch?.id) ? [issue.branch, ...branches] : branches;
   const router = useRouter();
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -71,7 +84,10 @@ export function IssueActions({
       {message ? <p className="text-sm text-ok">{message}</p> : null}
       <form className="grid gap-3 rounded-xl border border-line bg-panel p-4 shadow-card md:grid-cols-2" onSubmit={(event) => {
         event.preventDefault();
-        const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+        const data: Record<string, unknown> = Object.fromEntries(new FormData(event.currentTarget).entries());
+        if ("branchId" in data) data.branchId = data.branchId || null;
+        // Send the reported date only when it was changed: the input drops seconds.
+        if (data.reportedAt === reportedInput || !data.reportedAt) delete data.reportedAt;
         void run(() => send(`/api/v1/issues/${issue.id}`, { method: "PATCH", body: JSON.stringify({ ...data, dueDate: data.dueDate || null, updatedAt: issue.updatedAt }) }), "Issue saved.");
       }}>
         <div className="md:col-span-2"><Field label="Title"><Input name="title" defaultValue={issue.title} disabled={!canEdit} required /></Field></div>
@@ -81,6 +97,13 @@ export function IssueActions({
         <Field label="Priority">
           <Select name="priority" defaultValue={issue.priority} disabled={!canStatus}>{PRIORITIES.map((priority) => <option key={priority} value={priority}>{PRIORITY_LABEL[priority]}</option>)}</Select>
         </Field>
+        <Field label="Branch">
+          <Select name="branchId" defaultValue={issue.branch?.id || ""} disabled={!canEdit}>
+            <option value="">No branch</option>
+            {branchOptions.map((branch) => <option key={branch.id} value={branch.id}>{branch.code}{branch.name !== branch.code ? ` · ${branch.name}` : ""}</option>)}
+          </Select>
+        </Field>
+        <Field label={`Reported on (${timeZone})`}><Input name="reportedAt" type="datetime-local" defaultValue={reportedInput} disabled={!canEdit} required /></Field>
         <Field label="Due date"><Input name="dueDate" type="date" defaultValue={issue.dueDate || ""} disabled={!canEdit} /></Field>
         <div className="flex items-end gap-2">
           {canEdit || canStatus ? <Button type="submit">Save changes</Button> : null}
@@ -134,7 +157,7 @@ export function IssueActions({
             <article key={comment.id} className="border-t border-line pt-3">
               <div className="flex items-center justify-between gap-3 text-xs text-faint">
                 <span className="flex flex-wrap items-center gap-2">
-                  <span>{comment.authorName} · {comment.createdAt.slice(0, 16).replace("T", " ")}</span>
+                  <span>{comment.authorName} · {localDateTime(comment.createdAt, timeZone)}</span>
                   {comment.customer ? (
                     <Badge tone="medium">From customer</Badge>
                   ) : comment.internal ? (
@@ -194,7 +217,7 @@ export function IssueActions({
             <li key={file.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
               <a className="text-accent-2" href={`/api/v1/attachments/${file.id}`}>{file.fileName}</a>
               <span className="flex items-center gap-3 text-xs text-faint">
-                <span>{file.uploadedByName} · {Math.ceil(file.sizeBytes / 1024)} KB</span>
+                <span>{file.uploadedByName} · {Math.ceil(file.sizeBytes / 1024)} KB{file.shareable ? " · visible to customer" : ""}</span>
                 {canDeleteFiles || file.uploadedById === actorId ? (
                   <button className="text-danger" onClick={() => {
                     if (!window.confirm(`Delete ${file.fileName}?`)) return;
@@ -216,6 +239,10 @@ export function IssueActions({
             }, "File uploaded.");
           }}>
             <Input name="file" type="file" required />
+            <label className="flex shrink-0 items-center gap-2 text-xs text-muted">
+              <input type="checkbox" name="shareable" value="true" className="h-4 w-4 accent-accent" />
+              Share with customer
+            </label>
             <Button type="submit">Upload</Button>
           </form>
         ) : null}

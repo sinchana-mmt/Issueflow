@@ -55,4 +55,7 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   ATTACHMENT_DELETED: "deleted an attachment",
   ARCHIVED: "archived the issue",
   RESTORED: "restored the issue",
+  BRANCH_CHANGED: "changed the branch",
+  REPORTED_AT_CHANGED: "changed the reported date",
+  COMPANY_MERGED: "moved the issue to another company",
 };

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getActor } from "@/lib/session";
+import { branchesForCompanies } from "@/server/branches";
 import { companyContext } from "@/server/companies";
 import { getDashboard } from "@/server/dashboard";
 import { StatusPie } from "@/components/status-pie";
@@ -8,12 +9,17 @@ import { PRIORITY_LABEL, STATUS_LABEL } from "@/lib/constants";
 
 export const metadata = { title: "Dashboard" };
 
-export default async function DashboardPage() {
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const actor = await getActor();
   if (!actor) redirect("/login");
+  const params = await searchParams;
   const context = await companyContext(actor);
-  const data = await getDashboard(actor, context.companyId || undefined);
+  // Branches belong to one company, so the branch filter appears once a company is selected in the header.
+  const branches = context.companyId ? await branchesForCompanies([context.companyId]) : [];
+  const branchId = typeof params.branchId === "string" && (params.branchId === "none" || branches.some((branch) => branch.id === params.branchId)) ? params.branchId : "";
+  const data = await getDashboard(actor, context.companyId || undefined, branchId || undefined);
   const company = context.companies.find((item) => item.id === context.companyId);
+  const branch = branches.find((item) => item.id === branchId);
   // The swatch on each tile is the same colour that status gets in the pie, so
   // colour stays tied to the status and not to the tile's position.
   const cards: { label: string; value: number; swatch?: string }[] = [
@@ -27,7 +33,17 @@ export default async function DashboardPage() {
     <div className="space-y-6">
       <div>
         <h2 className="text-xl font-semibold tracking-tight">Dashboard</h2>
-        <p className="text-sm text-muted">{company ? company.name : "All customer companies"}.</p>
+        <p className="text-sm text-muted">{company ? company.name : "All customer companies"}{branch ? ` · ${branch.code}` : branchId === "none" ? " · no branch" : ""}.</p>
+        {branches.length > 0 ? (
+          <form action="/" className="mt-2 flex items-center gap-2 text-sm">
+            <select name="branchId" defaultValue={branchId} className="h-9 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Branch">
+              <option value="">All branches</option>
+              <option value="none">No branch</option>
+              {branches.map((item) => <option key={item.id} value={item.id}>{item.code}{item.name !== item.code ? ` · ${item.name}` : ""}</option>)}
+            </select>
+            <button type="submit" className="h-9 rounded-md border border-line px-3">Apply</button>
+          </form>
+        ) : null}
       </div>
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {cards.map((card) => (
@@ -61,6 +77,9 @@ export default async function DashboardPage() {
             ))}
           </div>
         </div>
+        {data.branches.length > 0 ? (
+          <Bars title="Branches" rows={data.branches.map((row) => ({ label: `${company ? "" : `${row.companyKey} · `}${row.code}${row.name !== row.code ? ` (${row.name})` : ""}`, count: row.count }))} />
+        ) : null}
         <Bars title="Employee workload" rows={data.workload.map((row) => ({ label: row.name, count: row.count }))} />
         <IssueList title="Assigned to me" empty="Nothing is assigned to you." rows={data.assigned} />
         <IssueList title={`Unassigned (${data.unassignedCount})`} empty="Every open issue has an assignee." rows={data.unassigned} />

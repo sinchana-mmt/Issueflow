@@ -12,10 +12,10 @@ type Result = {
   total: number;
   imported: number;
   willImport: number;
-  duplicates: number;
+  newBranches: string[];
   warningCount: number;
   truncated: boolean;
-  rows: { row: number; key: string | null; title: string; status: string; priority: string; createdAt: string | null; duplicate: boolean; warnings: string[] }[];
+  rows: { row: number; key: string; title: string; status: string; priority: string; reportedAt: string | null; branch: string | null; warnings: string[] }[];
 };
 
 export function ImportIssues({ companies, defaultCompanyId }: { companies: Company[]; defaultCompanyId: string }) {
@@ -26,10 +26,11 @@ export function ImportIssues({ companies, defaultCompanyId }: { companies: Compa
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [createBranches, setCreateBranches] = useState(false);
 
-  const signature = file ? `${companyId}|${file.name}|${file.size}|${file.lastModified}` : "";
+  const signature = file ? `${companyId}|${createBranches}|${file.name}|${file.size}|${file.lastModified}` : "";
 
-  async function run(dryRun: boolean, chosen: File | null = file, chosenCompany = companyId) {
+  async function run(dryRun: boolean, chosen: File | null = file, chosenCompany = companyId, create = createBranches) {
     if (!chosen) return;
     setBusy(true);
     setError("");
@@ -38,9 +39,10 @@ export function ImportIssues({ companies, defaultCompanyId }: { companies: Compa
       body.set("file", chosen);
       body.set("companyId", chosenCompany);
       body.set("dryRun", String(dryRun));
+      body.set("createMissingBranches", String(create));
       const data = await send<Result>("/api/v1/issues/import", { method: "POST", body });
       setResult(data);
-      setPreviewed(dryRun ? `${chosenCompany}|${chosen.name}|${chosen.size}|${chosen.lastModified}` : "");
+      setPreviewed(dryRun ? `${chosenCompany}|${create}|${chosen.name}|${chosen.size}|${chosen.lastModified}` : "");
       if (!dryRun) router.refresh();
     } catch (reason) {
       setResult(null);
@@ -58,8 +60,9 @@ export function ImportIssues({ companies, defaultCompanyId }: { companies: Compa
       <h3 className="text-sm font-semibold">Upload Excel issue tracker</h3>
       <div className="mt-3 space-y-3">
         <p className="text-xs text-muted">
-          <a className="text-accent-2 underline" href="/api/v1/issues/import-template.xlsx">Download the Excel template</a>, fill it in, then upload it here. Columns: Issue (required), Status, Priority, Date and Time, Customer, Person contacted, Solution, Comments, frequency, Sl no.
-          Everything is added to the company chosen below; the person contacted, solution and comments go into each issue&apos;s description. Choosing a file shows a preview automatically; nothing is saved until you click Import.
+          <a className="text-accent-2 underline" href="/api/v1/issues/import-template.xlsx">Download the Excel template</a>, fill it in, then upload it here. Columns: Issue (required), Status, Priority, Date and Time, Branch, Customer, Person contacted, Solution, Comments, frequency, Sl no.
+          Every row becomes a new issue of the company chosen below, even if a similar issue exists. The date is saved as the reported date. Person contacted, solution and comments go into a staff-only comment that customers never see.
+          Choosing a file shows a preview automatically; nothing is saved until you click Import.
         </p>
         <div className="grid gap-3 md:grid-cols-2">
           <Field label="Company">
@@ -76,6 +79,15 @@ export function ImportIssues({ companies, defaultCompanyId }: { companies: Compa
             />
           </Field>
         </div>
+        <label className="flex items-center gap-2 text-sm text-muted">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-accent"
+            checked={createBranches}
+            onChange={(event) => { const next = event.target.checked; setCreateBranches(next); setPreviewed(""); setResult(null); if (file) void run(true, file, companyId, next); }}
+          />
+          Create missing branches (otherwise rows with an unknown branch are imported without one)
+        </label>
         <div className="flex gap-2">
           <Button type="button" variant="ghost" disabled={!file || busy} onClick={() => void run(true)}>Preview again</Button>
           <Button type="button" disabled={!ready || busy} onClick={() => void run(false)}>
@@ -87,24 +99,27 @@ export function ImportIssues({ companies, defaultCompanyId }: { companies: Compa
           <div className="space-y-2">
             <p className="text-sm">
               {result.dryRun
-                ? `Preview: ${result.total} rows read, ${result.willImport} will be added, ${result.duplicates} already exist and will be skipped, ${result.warningCount} warning${result.warningCount === 1 ? "" : "s"}.`
-                : `Imported ${result.imported} issue${result.imported === 1 ? "" : "s"}; skipped ${result.duplicates} duplicate${result.duplicates === 1 ? "" : "s"}.`}
+                ? `Preview: ${result.total} rows read, ${result.willImport} will be added, ${result.warningCount} warning${result.warningCount === 1 ? "" : "s"}.`
+                : `Imported ${result.imported} issue${result.imported === 1 ? "" : "s"}.`}
+              {result.newBranches.length ? ` ${result.dryRun ? "New branches to create" : "Created branches"}: ${result.newBranches.join(", ")}.` : ""}
             </p>
+            {result.dryRun ? <p className="text-xs text-muted">The IDs shown are the next free numbers; if someone adds an issue to this company before you import, the numbers move up.</p> : null}
             <div className="max-h-96 overflow-auto rounded-lg border border-line">
               <table className="w-full min-w-[640px] text-left text-xs">
                 <thead className="bg-sidebar uppercase tracking-wide text-muted">
-                  <tr><th className="px-2 py-1">Row</th><th className="px-2 py-1">ID</th><th className="px-2 py-1">Title</th><th className="px-2 py-1">Status</th><th className="px-2 py-1">Priority</th><th className="px-2 py-1">Date</th><th className="px-2 py-1">Notes</th></tr>
+                  <tr><th className="px-2 py-1">Row</th><th className="px-2 py-1">ID</th><th className="px-2 py-1">Title</th><th className="px-2 py-1">Status</th><th className="px-2 py-1">Priority</th><th className="px-2 py-1">Branch</th><th className="px-2 py-1">Reported</th><th className="px-2 py-1">Notes</th></tr>
                 </thead>
                 <tbody>
                   {result.rows.map((row) => (
                     <tr key={row.row} className="border-t border-line align-top">
                       <td className="px-2 py-1">{row.row}</td>
-                      <td className="px-2 py-1 font-mono">{row.key ?? "-"}</td>
+                      <td className="px-2 py-1 font-mono">{row.key}</td>
                       <td className="px-2 py-1">{row.title}</td>
                       <td className="px-2 py-1"><StatusBadge status={row.status} /></td>
                       <td className="px-2 py-1"><PriorityBadge priority={row.priority} /></td>
-                      <td className="px-2 py-1">{row.createdAt ?? "import time"}</td>
-                      <td className="px-2 py-1 text-muted">{[row.duplicate ? "Already exists, skipped" : "", ...row.warnings].filter(Boolean).join("; ")}</td>
+                      <td className="px-2 py-1 font-mono">{row.branch ?? "-"}</td>
+                      <td className="px-2 py-1">{row.reportedAt ?? "import time"}</td>
+                      <td className="px-2 py-1 text-muted">{row.warnings.join("; ")}</td>
                     </tr>
                   ))}
                 </tbody>

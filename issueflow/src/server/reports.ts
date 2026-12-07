@@ -6,11 +6,14 @@ import { formatIssueKey } from "@/lib/keys";
 import { issueOrder, issueWhere, parseIssueQuery } from "@/lib/issue-query";
 import type { Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { localMonth } from "@/lib/timezone";
 import { assertCan, audit, issueCompanyScopeWhere } from "@/server/access";
 import { getDashboard } from "@/server/dashboard";
+import { orgTimeZone } from "@/server/settings";
 
 const include = {
   company: { select: { id: true, key: true, name: true, compId: true } },
+  branch: { select: { id: true, code: true, name: true } },
   assignee: { select: { id: true, name: true, email: true } },
   reporter: { select: { id: true, name: true, email: true } },
   escalatedTo: { select: { id: true, name: true, email: true } },
@@ -21,24 +24,26 @@ const include = {
   escalations: { orderBy: { createdAt: "asc" as const }, include: { actor: { select: { name: true } }, fromUser: { select: { name: true } }, toUser: { select: { name: true } } } },
 } as const;
 
-export async function reportSummary(actor: Actor, companyId?: string) {
-  const dashboard = await getDashboard(actor, companyId);
-  const where: Prisma.IssueWhereInput = { AND: [{ archivedAt: null, ...(companyId ? { companyId } : {}) }, issueCompanyScopeWhere(actor)] };
+/** Dashboard plus opened/closed per month. Months are calendar months in the organisation timezone; "opened" counts by reported date. */
+export async function reportSummary(actor: Actor, companyId?: string, branchId?: string) {
+  const dashboard = await getDashboard(actor, companyId, branchId);
+  const timeZone = await orgTimeZone();
+  const where: Prisma.IssueWhereInput = { AND: [{ archivedAt: null, ...(companyId ? { companyId } : {}), ...(branchId ? { branchId } : {}) }, issueCompanyScopeWhere(actor)] };
   const closed = await prisma.issue.findMany({
-    where: { ...where, closedAt: { not: null } },
-    select: { closedAt: true, createdAt: true },
+    where: { AND: [where, { closedAt: { not: null } }] },
+    select: { closedAt: true },
   });
   const months = new Map<string, { opened: number; closed: number }>();
-  const created = await prisma.issue.findMany({ where, select: { createdAt: true, closedAt: true } });
-  for (const issue of created) {
-    const key = issue.createdAt.toISOString().slice(0, 7);
+  const reported = await prisma.issue.findMany({ where, select: { reportedAt: true } });
+  for (const issue of reported) {
+    const key = localMonth(issue.reportedAt, timeZone);
     const row = months.get(key) || { opened: 0, closed: 0 };
     row.opened += 1;
     months.set(key, row);
   }
   for (const issue of closed) {
     if (!issue.closedAt) continue;
-    const key = issue.closedAt.toISOString().slice(0, 7);
+    const key = localMonth(issue.closedAt, timeZone);
     const row = months.get(key) || { opened: 0, closed: 0 };
     row.closed += 1;
     months.set(key, row);
@@ -53,7 +58,7 @@ export async function reportSummary(actor: Actor, companyId?: string) {
 export async function exportIssues(actor: Actor, source: Record<string, string | string[] | undefined>) {
   assertCan(actor, "export");
   const query = parseIssueQuery(source, { page: 1, pageSize: MAX_EXPORT_ROWS });
-  const where: Prisma.IssueWhereInput = { AND: [issueWhere(query, actor.id), issueCompanyScopeWhere(actor)] };
+  const where: Prisma.IssueWhereInput = { AND: [issueWhere(query, actor.id, await orgTimeZone()), issueCompanyScopeWhere(actor)] };
   const total = await prisma.issue.count({ where });
   if (total > MAX_EXPORT_ROWS) {
     throw new AppError(400, "VALIDATION_ERROR", `Narrow the export to ${MAX_EXPORT_ROWS} issues or fewer. This selection has ${total}.`);
@@ -73,9 +78,11 @@ function serializeExport(issue: {
   dueDate: Date | null;
   closedAt: Date | null;
   archivedAt: Date | null;
+  reportedAt: Date;
   createdAt: Date;
   updatedAt: Date;
   company: { id: string; key: string; name: string; compId: string };
+  branch: { id: string; code: string; name: string } | null;
   assignee: { id: string; name: string; email: string } | null;
   reporter: { id: string; name: string; email: string } | null;
   reporterName?: string;
@@ -95,12 +102,14 @@ function serializeExport(issue: {
     status: issue.status,
     priority: issue.priority,
     company: issue.company,
+    branch: issue.branch,
     assignee: issue.assignee,
     reporter: issue.reporter ?? { id: "", name: issue.reporterName || "Removed", email: "" },
     escalatedTo: issue.escalatedTo,
     dueDate: issue.dueDate?.toISOString().slice(0, 10) ?? null,
     closedAt: issue.closedAt?.toISOString() ?? null,
     archivedAt: issue.archivedAt?.toISOString() ?? null,
+    reportedAt: issue.reportedAt.toISOString(),
     createdAt: issue.createdAt.toISOString(),
     updatedAt: issue.updatedAt.toISOString(),
     comments: issue.comments.map((comment) => ({ ...comment, issueKey: key, createdAt: comment.createdAt.toISOString() })),
@@ -122,12 +131,15 @@ export async function buildWorkbook(issues: Awaited<ReturnType<typeof exportIssu
     Company: issue.company.name,
     "Company code": issue.company.key,
     "Comp ID": issue.company.compId,
+    "Branch code": issue.branch?.code || "",
+    Branch: issue.branch?.name || "",
     Status: issue.status,
     Priority: issue.priority,
     Assignee: issue.assignee?.name || "",
     Reporter: issue.reporter.name,
     "Escalated to": issue.escalatedTo?.name || "",
     Due: issue.dueDate || "",
+    Reported: issue.reportedAt,
     Closed: issue.closedAt || "",
     Created: issue.createdAt,
     Updated: issue.updatedAt,

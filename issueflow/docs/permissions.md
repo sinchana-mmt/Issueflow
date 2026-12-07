@@ -46,7 +46,9 @@ export function isIssueParticipant(actor, issue) {
 }
 ```
 
-Why: an admin assigning someone to an issue in a company they haven't been granted would otherwise hand them a ticket they can never open — a broken, confusing state. This bypass is narrow: it opens **only that one issue**, not the company's dashboard, its issue list, or any other issue in it. Granting the company itself is still a separate, explicit step.
+Why: an admin assigning someone to an issue in a company they haven't been granted would otherwise hand them a ticket they can never open — a broken, confusing state. The same rule is part of `issueCompanyScopeWhere()`, so the issue also appears in their issue list, "My issues", dashboard counts and lists, reports and exports. The bypass is narrow: it covers **only the issues they take part in**, never another issue of that company, and not the company page itself. Granting the company is still a separate, explicit step.
+
+The same rule protects attachments and mentions: downloading `GET /api/v1/attachments/:id` needs participation or company access (else 404), and an `@mention` notifies someone only if they are ADMIN/SUPERADMIN, a participant, or hold `CompanyAccess` for the issue's company.
 
 ### Managing grants
 
@@ -79,7 +81,7 @@ return viewer.has(action);
 | `issue.status` | — | ✅ | ✅ | ✅ | Changing status/priority — gated again at the record level, see below |
 | `comment.create` | — | ✅ | ✅ | ✅ | `addComment()` in `server/comments.ts` |
 | `attachment.upload` | — | ✅ | ✅ | ✅ | `saveAttachment()` in `server/attachments.ts` |
-| `company.manage` | — | — | ✅ | ✅ | Create/edit/archive/delete companies |
+| `company.manage` | — | — | ✅ | ✅ | Create/edit/archive/delete companies, and their branches |
 | `company.access.manage` | — | — | ✅ | ✅ | Grant/revoke a HANDLER's or VIEWER's access to a company |
 | `user.manage` | — | — | ✅ | ✅ | Create/edit/delete employee accounts |
 | `issue.assign` | — | — | ✅ | ✅ | `assignIssue()` — reassigning to someone else |
@@ -90,6 +92,8 @@ return viewer.has(action);
 | `share.manage` | — | — | ✅ | ✅ | Create/revoke share links, manage recipients |
 | `user.role` | — | — | — | ✅ | Grant the `ADMIN` role to someone (see constraints below) |
 | `settings.update` | — | — | — | ✅ | Organization name + timezone |
+
+Not an `Action`, but admin-only the same way: `GET /api/v1/system/storage` (free disk space) and the low-disk banner are shown to ADMIN and SUPERADMIN (`hasFullCompanyAccess()`).
 | `audit.read` | — | — | — | ✅ | `/audit` page and `GET /api/v1/audit` |
 
 ## Record-level rules (a second check on top of the table above)
@@ -100,7 +104,7 @@ if (!can(actor, "issue.update")) return false;
 if (actor.role === "SUPERADMIN" || actor.role === "ADMIN") return true;
 return issue.assigneeId === actor.id || issue.reporterId === actor.id;
 ```
-A HANDLER can edit (title/description/due date) only an issue they are **assigned to or reported**, not any issue in the system, even though `issue.update` is in their flat capability set — and, per the access layer above, only if they can see the issue's company at all (or are a participant on it).
+A HANDLER can edit (title/description/due date/branch/reported date) only an issue they are **assigned to or reported**, not any issue in the system, even though `issue.update` is in their flat capability set — and, per the access layer above, only if they can see the issue's company at all (or are a participant on it).
 
 ### `canChangeStatus(actor, issue)`
 ```ts
@@ -134,3 +138,7 @@ allow(permission, needed) => rank[permission] >= rank[needed]
 So `UPLOAD` implies `COMMENT` implies `READ` — each tier is a strict superset, not three independent toggles.
 
 **Named recipients, on top of the tier.** Independently of the READ/COMMENT/UPLOAD tier, a share link can optionally be restricted to one or more specific email addresses (`ShareLinkRecipient`, migration `20261204000000_access_control`). A link created with no recipients behaves exactly as before — open to anyone holding the URL. A link created *with* recipients requires a visitor to verify one of those emails (`POST /api/share/[token]/verify`) before any content, comment, or upload is reachable — see [`features.md#share-links`](features.md#share-links) for the full flow.
+
+**Access code, on top of that.** A link can also require a one-time-shown access code (stored hashed). Visitors then need the code, and a listed email if the link has recipients.
+
+**What a share link never shows**: internal comments, attachments not marked shareable, archived issues (404), and the staff-only import notes (contact person, solution, comments), which live in an internal comment rather than the description.

@@ -12,7 +12,10 @@ export function SelectedExport() {
       return;
     }
     setError("");
-    window.location.href = `/api/v1/exports/issues.${format}?ids=${encodeURIComponent(ids.join(","))}&archived=all`;
+    const link = document.createElement("a");
+    link.href = `/api/v1/exports/issues.${format}?ids=${encodeURIComponent(ids.join(","))}&archived=all`;
+    link.download = "";
+    link.click();
   }
 
   return (

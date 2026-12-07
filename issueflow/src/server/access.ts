@@ -38,9 +38,22 @@ export function companyScopeWhere(actor: Actor): Prisma.CompanyWhereInput {
   return { access: { some: { userId: actor.id } } };
 }
 
+/**
+ * Issues the actor can see: every issue of a granted company, plus any issue
+ * they are assigned to, reported, or were escalated to (the same rule as
+ * isIssueParticipant), so lists, the dashboard, reports and exports agree with
+ * what the issue page lets them open.
+ */
 export function issueCompanyScopeWhere(actor: Actor): Prisma.IssueWhereInput {
   if (hasFullCompanyAccess(actor)) return {};
-  return { company: { access: { some: { userId: actor.id } } } };
+  return {
+    OR: [
+      { company: { access: { some: { userId: actor.id } } } },
+      { assigneeId: actor.id },
+      { reporterId: actor.id },
+      { escalatedToId: actor.id },
+    ],
+  };
 }
 
 export async function assertCompany(companyId: string, actor?: Actor) {
@@ -55,6 +68,7 @@ export async function assertIssue(issueId: string, actor?: Actor) {
     where: { id: issueId },
     include: {
       company: { select: { id: true, key: true, name: true, compId: true, archivedAt: true } },
+      branch: { select: { id: true, code: true, name: true } },
       assignee: person,
       reporter: person,
       escalatedTo: person,
@@ -69,10 +83,10 @@ export async function assertIssue(issueId: string, actor?: Actor) {
  * Being assigned, reporting, or escalated to an issue grants that one issue
  * even without a CompanyAccess grant — an admin assigning someone to a
  * company they have not granted access to would otherwise hand them a ticket
- * they can never open. This does not grant the company's dashboard, issue
- * list, or any other issue in it — only this specific issue.
+ * they can never open. The issue also shows in their lists and dashboard
+ * (issueCompanyScopeWhere), but no other issue of that company does.
  */
-export function isIssueParticipant(actor: Actor, issue: { assigneeId: string | null; reporterId: string | null; escalatedToId: string | null }) {
+export function isIssueParticipant(actor: Pick<Actor, "id">, issue: { assigneeId: string | null; reporterId: string | null; escalatedToId: string | null }) {
   return issue.assigneeId === actor.id || issue.reporterId === actor.id || issue.escalatedToId === actor.id;
 }
 

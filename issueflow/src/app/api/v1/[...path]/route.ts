@@ -1,18 +1,20 @@
 import { NextResponse } from "next/server";
+import { toCsv } from "@/lib/csv";
 import { AppError } from "@/lib/errors";
 import { api, queryRecord, readJson } from "@/server/http";
-import { deleteAttachment, readAttachment, saveAttachment } from "@/server/attachments";
+import { deleteAttachment, readAttachmentForActor, saveAttachment } from "@/server/attachments";
 import { assignIssue, escalateIssue } from "@/server/assignments";
+import { createBranch, listBranches, updateBranch } from "@/server/branches";
 import { addComment, deleteComment } from "@/server/comments";
 import { createCompany, deleteCompany, getCompany, listCompanies, updateCompany } from "@/server/companies";
 import { getDashboard } from "@/server/dashboard";
 import { importIssues } from "@/server/import";
 import { buildImportTemplate } from "@/lib/issue-import";
-import { createFilter, deleteFilter, listFilters } from "@/server/filters";
 import { createIssue, deleteIssue, getIssue, issuesFromRequest, updateIssue } from "@/server/issues";
 import { listNotifications, markRead } from "@/server/reminders";
 import { buildWorkbook, exportIssues } from "@/server/reports";
 import { settingsView, updateSettings } from "@/server/settings";
+import { storageStatus } from "@/server/storage";
 import { addShareRecipient, createShareLink, removeShareRecipient, revokeShareLink } from "@/server/share";
 import { grantCompanyAccess, listCompanyAccess, revokeCompanyAccess } from "@/server/company-access";
 import { changeOwnPassword, createUser, deleteUser, getEmployee, listPeople, listUsers, updateUser } from "@/server/users";
@@ -27,7 +29,7 @@ type Route = {
 };
 
 const routes: Route[] = [
-  { method: "GET", pattern: "dashboard", handle: (actor, request) => getDashboard(actor, companyParam(request)) },
+  { method: "GET", pattern: "dashboard", handle: (actor, request) => getDashboard(actor, companyParam(request), branchParam(request)) },
   { method: "GET", pattern: "users", handle: () => listUsers() },
   { method: "GET", pattern: "people", handle: () => listPeople() },
   { method: "GET", pattern: "users/:id", handle: (_actor, _request, params) => getEmployee(params.id) },
@@ -42,6 +44,9 @@ const routes: Route[] = [
   { method: "DELETE", pattern: "companies/:id", handle: (actor, _request, params) => deleteCompany(actor, params.id) },
   { method: "POST", pattern: "companies/:id/share-links", handle: (actor, request, params) => readJson(request).then((body) => createShareLink(actor, params.id, body)) },
   { method: "POST", pattern: "share-links/:id/revoke", handle: (actor, _request, params) => revokeShareLink(actor, params.id) },
+  { method: "GET", pattern: "companies/:id/branches", handle: (actor, _request, params) => listBranches(actor, params.id) },
+  { method: "POST", pattern: "companies/:id/branches", handle: (actor, request, params) => readJson(request).then((body) => createBranch(actor, params.id, body)) },
+  { method: "PATCH", pattern: "branches/:id", handle: (actor, request, params) => readJson(request).then((body) => updateBranch(actor, params.id, body)) },
   { method: "GET", pattern: "companies/:id/access", handle: (actor, _request, params) => listCompanyAccess(actor, params.id) },
   { method: "POST", pattern: "companies/:id/access", handle: (actor, request, params) => readJson(request).then((body) => grantCompanyAccess(actor, params.id, (body as { userId: string }).userId)) },
   { method: "DELETE", pattern: "companies/:id/access/:userId", handle: (actor, _request, params) => revokeCompanyAccess(actor, params.id, params.userId) },
@@ -53,7 +58,10 @@ const routes: Route[] = [
     const form = await request.formData();
     const file = form.get("file");
     if (!(file instanceof File)) throw new AppError(400, "VALIDATION_ERROR", "Choose an Excel file to import");
-    return importIssues(actor, String(form.get("companyId") || ""), file, form.get("dryRun") === "true");
+    return importIssues(actor, String(form.get("companyId") || form.get("compId") || ""), file, {
+      dryRun: form.get("dryRun") === "true",
+      createMissingBranches: form.get("createMissingBranches") === "true",
+    });
   } },
   { method: "GET", pattern: "issues/import-template.xlsx", handle: async (actor) => {
     assertCan(actor, "issue.import");
@@ -75,24 +83,22 @@ const routes: Route[] = [
     const form = await request.formData();
     const file = form.get("file");
     if (!(file instanceof File)) throw new AppError(400, "VALIDATION_ERROR", "Choose a file to upload");
-    return saveAttachment(actor, params.id, file);
+    return saveAttachment(actor, params.id, file, form.get("shareable") === "true");
   } },
-  { method: "GET", pattern: "attachments/:id", handle: async (_actor, _request, params) => {
-    const { file, bytes } = await readAttachment(params.id);
+  { method: "GET", pattern: "attachments/:id", handle: async (actor, _request, params) => {
+    const { file, bytes } = await readAttachmentForActor(actor, params.id);
     return fileResponse(file.fileName, file.mimeType, bytes);
   } },
   { method: "DELETE", pattern: "attachments/:id", handle: (actor, _request, params) => deleteAttachment(actor, params.id) },
   { method: "GET", pattern: "issues/:id/activity", handle: (actor, _request, params) => getIssue(params.id, actor).then((issue) => issue.activity) },
   { method: "GET", pattern: "notifications", handle: (actor) => listNotifications(actor) },
   { method: "POST", pattern: "notifications/read", handle: (actor, request) => readJson(request).then((body) => markRead(actor, body as { id?: string; all?: boolean })) },
-  { method: "GET", pattern: "filters", handle: (actor) => listFilters(actor) },
-  { method: "POST", pattern: "filters", handle: (actor, request) => readJson(request).then((body) => createFilter(actor, body)) },
-  { method: "DELETE", pattern: "filters/:id", handle: (actor, _request, params) => deleteFilter(actor, params.id) },
   { method: "GET", pattern: "settings", handle: (actor) => settingsView(actor) },
+  { method: "GET", pattern: "system/storage", handle: (actor) => storageStatus(actor) },
   { method: "PATCH", pattern: "settings", handle: (actor, request) => readJson(request).then((body) => updateSettings(actor, body)) },
   { method: "GET", pattern: "reports", handle: async (actor, request) => {
     const { reportSummary } = await import("@/server/reports");
-    return reportSummary(actor, companyParam(request));
+    return reportSummary(actor, companyParam(request), branchParam(request));
   } },
   { method: "GET", pattern: "audit", handle: async (actor) => {
     assertCan(actor, "audit.read");
@@ -138,6 +144,10 @@ function companyParam(request: Request) {
   return value && value !== "all" ? value : undefined;
 }
 
+function branchParam(request: Request) {
+  return new URL(request.url).searchParams.get("branchId") || undefined;
+}
+
 function fileResponse(fileName: string, mimeType: string, bytes: Buffer) {
   const inline = mimeType.startsWith("image/") || mimeType === "application/pdf";
   const filename = fileName.replace(/["\r\n]/g, "");
@@ -152,13 +162,9 @@ function fileResponse(fileName: string, mimeType: string, bytes: Buffer) {
 }
 
 function csvResponse(issues: Awaited<ReturnType<typeof exportIssues>>) {
-  const header = ["Key", "Title", "Company", "Company code", "Comp ID", "Status", "Priority", "Assignee", "Reporter", "Escalated to", "Due", "Closed", "Created", "Updated"];
-  const lines = issues.map((issue) =>
-    [issue.key, issue.title, issue.company.name, issue.company.key, issue.company.compId, issue.status, issue.priority, issue.assignee?.name || "", issue.reporter.name, issue.escalatedTo?.name || "", issue.dueDate || "", issue.closedAt || "", issue.createdAt, issue.updatedAt]
-      .map((value) => `"${String(value).replaceAll('"', '""')}"`)
-      .join(","),
-  );
-  return new NextResponse([header.join(","), ...lines].join("\n"), {
+  const header = ["Key", "Title", "Company", "Company code", "Comp ID", "Branch code", "Branch", "Status", "Priority", "Assignee", "Reporter", "Escalated to", "Due", "Reported", "Closed", "Created", "Updated"];
+  const lines = issues.map((issue) => [issue.key, issue.title, issue.company.name, issue.company.key, issue.company.compId, issue.branch?.code || "", issue.branch?.name || "", issue.status, issue.priority, issue.assignee?.name || "", issue.reporter.name, issue.escalatedTo?.name || "", issue.dueDate || "", issue.reportedAt, issue.closedAt || "", issue.createdAt, issue.updatedAt]);
+  return new NextResponse(toCsv([header, ...lines]), {
     headers: {
       "content-type": "text/csv; charset=utf-8",
       "content-disposition": "attachment; filename=\"issues.csv\"",

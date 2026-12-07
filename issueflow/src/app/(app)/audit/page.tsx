@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { can } from "@/lib/permissions";
 import { getActor } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { localDateTime } from "@/lib/timezone";
+import { orgTimeZone } from "@/server/settings";
 
 export const metadata = { title: "Audit history" };
 
@@ -14,6 +16,7 @@ export default async function AuditPage() {
     orderBy: { createdAt: "desc" },
     take: 200,
   });
+  const timeZone = await orgTimeZone();
   return (
     <div className="space-y-4">
       <div>
@@ -35,7 +38,7 @@ export default async function AuditPage() {
             {rows.length === 0 ? <tr><td className="px-3 py-6 text-muted" colSpan={5}>No administrative events yet.</td></tr> : null}
             {rows.map((row) => (
               <tr key={row.id} className="border-t border-line">
-                <td className="px-3 py-2 text-muted">{row.createdAt.toISOString().slice(0, 16).replace("T", " ")}</td>
+                <td className="px-3 py-2 text-muted">{localDateTime(row.createdAt, timeZone)}</td>
                 <td className="px-3 py-2">{row.actorName || row.actor?.name || "Removed"}</td>
                 <td className="px-3 py-2">{row.action}</td>
                 <td className="px-3 py-2">{row.targetType}</td>

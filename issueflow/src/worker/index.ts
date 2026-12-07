@@ -1,11 +1,13 @@
 import { createServer } from "node:http";
 import { PgBoss } from "pg-boss";
 import { runtimeEnv } from "@/lib/env";
+import { assertProductionSecrets } from "@/lib/startup-checks";
 import { runBackup } from "@/server/backup";
 import { prisma } from "@/lib/prisma";
 import { runDueReminders } from "@/server/reminders";
 
 async function main() {
+  assertProductionSecrets();
   const boss = new PgBoss({ connectionString: runtimeEnv.databaseUrl(), schema: "pgboss" });
   boss.on("error", (error) => console.error(error));
   await boss.start();
@@ -19,7 +21,7 @@ async function main() {
   });
   await boss.work("daily-backup", async () => {
     const result = await runBackup();
-    console.log("Backup written", result.sqlPath);
+    console.log("Backup written", result.sqlPath, result.archivePath ? `and ${result.archivePath}` : "(attachments archive not due)", result.pruned.length ? `pruned ${result.pruned.length}` : "");
   });
   const health = createServer((req, res) => {
     res.writeHead(req.url === "/health" ? 200 : 404);

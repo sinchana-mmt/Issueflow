@@ -70,7 +70,7 @@ function mapStatus(statusRaw: string): "OPEN" | "IN_PROGRESS" | "CLOSED" {
 // ("22/10/2026(1:06pm),22/10/2026(03:05pm)"), with a typo'd extra slash
 // ("24//11/2026"), or prose instead of a time ("(requirements not formaly
 // informed)"). Returns null when nothing date-shaped is found at all (left to
-// createdAt's own default).
+// reportedAt's own default, the import time).
 function parseLegacyDate(raw: unknown): Date | null {
   if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
   const dateRaw = cell(raw);
@@ -154,7 +154,7 @@ async function main() {
 
   // Older deployments predate the access-control migration: no CompanyAccess table.
   const [{ r }] = await prisma.$queryRaw<{ r: string | null }[]>`SELECT to_regclass('public."CompanyAccess"')::text AS r`;
-  const hasCompanyAccess = Boolean(r) && Boolean((prisma as any).companyAccess);
+  const hasCompanyAccess = Boolean(r);
 
   if (args.includes("--flush")) {
     const counts = {
@@ -180,7 +180,7 @@ async function main() {
         await tx.escalation.deleteMany();
         await tx.issue.deleteMany();
         await tx.shareLink.deleteMany();
-        if (hasCompanyAccess) await (tx as any).companyAccess.deleteMany();
+        if (hasCompanyAccess) await tx.companyAccess.deleteMany();
         await tx.company.deleteMany();
         await tx.adminAudit.create({
           data: { actorName: REPORTER_NAME, action: "LEGACY_FLUSH", targetType: "system", metadata: JSON.stringify(counts) },
@@ -264,8 +264,9 @@ async function main() {
           priority: "P3",
           reporterId: null,
           reporterName: REPORTER_NAME,
-          createdAt: createdAt ?? undefined,
-          closedAt: status === "CLOSED" ? createdAt ?? new Date() : null,
+          // The sheet date is when the customer reported it; createdAt stays the import time.
+          reportedAt: createdAt ?? undefined,
+          closedAt: status === "CLOSED" ? new Date() : null,
         },
       });
     });
@@ -274,7 +275,7 @@ async function main() {
 
   if (!dryRun && hasCompanyAccess) {
     const staff = await prisma.user.findMany({ where: { active: true, role: { in: ["HANDLER", "VIEWER"] } }, select: { id: true } });
-    const granted = await (prisma as any).companyAccess.createMany({
+    const granted = await prisma.companyAccess.createMany({
       data: staff.map((u) => ({ userId: u.id, companyId: company.id })),
       skipDuplicates: true,
     });

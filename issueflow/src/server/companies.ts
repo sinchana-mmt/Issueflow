@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import { cookies } from "next/headers";
 import type { Prisma } from "@prisma/client";
 import { COMPANY_COOKIE } from "@/lib/company";
@@ -6,7 +7,7 @@ import type { Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { companyCreateSchema, companyPatchSchema, parseBody } from "@/lib/validators";
 import { assertCan, assertCompany, audit, companyScopeWhere } from "@/server/access";
-import { deleteIssue } from "@/server/issues";
+import { storedPath } from "@/server/attachments";
 
 const companyInclude = {
   createdBy: { select: { id: true, name: true } },
@@ -150,14 +151,32 @@ export async function updateCompany(actor: Actor, companyId: string, body: unkno
   return serializeCompany(company);
 }
 
+/**
+ * Deletes a company and everything under it in one transaction: either all of
+ * it goes or none of it does. Attachment files are removed from disk only after
+ * the transaction commits, so a failed delete never leaves rows pointing at missing files.
+ */
 export async function deleteCompany(actor: Actor, companyId: string) {
   assertCan(actor, "company.manage");
   const company = await assertCompany(companyId, actor);
-  const issues = await prisma.issue.findMany({ where: { companyId }, select: { id: true } });
-  for (const issue of issues) await deleteIssue(actor, issue.id);
-  await prisma.shareLink.deleteMany({ where: { companyId } });
-  await prisma.company.delete({ where: { id: companyId } });
-  await audit(actor.id, "company.delete", "company", companyId, company.key);
+  const issueScope = { issue: { companyId } };
+  const files = await prisma.$transaction(async (tx) => {
+    const stored = await tx.attachment.findMany({ where: issueScope, select: { storedName: true } });
+    await tx.comment.deleteMany({ where: issueScope });
+    await tx.activityLog.deleteMany({ where: issueScope });
+    await tx.assignment.deleteMany({ where: issueScope });
+    await tx.escalation.deleteMany({ where: issueScope });
+    await tx.attachment.deleteMany({ where: issueScope });
+    await tx.notification.deleteMany({ where: issueScope });
+    const issues = await tx.issue.deleteMany({ where: { companyId } });
+    await tx.shareLink.deleteMany({ where: { companyId } });
+    await tx.branch.deleteMany({ where: { companyId } });
+    await tx.companyAccess.deleteMany({ where: { companyId } });
+    await tx.company.delete({ where: { id: companyId } });
+    return { stored, issues: issues.count };
+  }, { timeout: 60_000, maxWait: 10_000 });
+  await Promise.all(files.stored.map((file) => fs.unlink(storedPath(file.storedName)).catch(() => undefined)));
+  await audit(actor.id, "company.delete", "company", companyId, `${company.key} (${files.issues} issues)`);
   return { deleted: true, key: company.key };
 }
 

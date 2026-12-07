@@ -1,44 +1,46 @@
 # Known issues & gaps
 
-Honest list of what's dead, incomplete, or worth fixing before relying on this further — carried over and re-verified against the current source, not guessed.
-
-## Dead code (installed/present but unreachable)
-
-- **`@dnd-kit/core`, `@dnd-kit/sortable`, `@dnd-kit/utilities`** in `package.json` — zero imports anywhere in `src/`. The only consumer, `/board`, is a 5-line redirect stub ([`app/(app)/board/page.tsx`](../src/app/(app)/board/page.tsx)). Either build the Kanban board or remove the dependency.
-- **Saved filters** — `server/filters.ts` and its three API endpoints are fully functional; `/filters` just redirects to `/issues`. No UI ever calls `POST /api/v1/filters`.
-- **`/tags`, `/team`** — both redirect stubs (`/issues`, `/employees`). No `Tag` model exists in the schema at all — this isn't a half-built feature, it's a page that was never backed by anything.
-
-## Not atomic
-
-- **`deleteCompany()`** ([`server/companies.ts`](../src/server/companies.ts)) loops `deleteIssue()` per issue, each in its **own** transaction:
-  ```ts
-  const issues = await prisma.issue.findMany({ where: { companyId }, select: { id: true } });
-  for (const issue of issues) await deleteIssue(actor, issue.id);
-  ```
-  A failure partway through (disk error unlinking an attachment, DB hiccup) leaves the company with some issues deleted and some not, plus a partial trail of `AdminAudit` rows — and the operation isn't resumable or rolled back. A company with hundreds of issues and attachments is the realistic case where this would actually surface.
+An honest list of what is incomplete or worth fixing, checked against the current source.
 
 ## Infra
 
-- **Rate limiter is in-process memory** ([`lib/rate-limit.ts`](../src/lib/rate-limit.ts)) — a plain `Map` that is never pruned of expired entries and only exists per-process (so it resets on every deploy/restart, and doesn't coordinate across replicas if you ever scale `app` horizontally). It currently guards only the two unauthenticated share endpoints (comment/upload), which is exactly where an attacker rotating share tokens could grow the map unbounded over time, since expired keys are never evicted.
-- **Docker image runs as root.** The [`Dockerfile`](../Dockerfile) has no `USER` instruction, so the `app` container's Next.js process runs as root inside the container. Not immediately exploitable, but it's one layer of defense-in-depth missing for free.
-- **`pg_dump` receives the full `DATABASE_URL` (including the password) as a process argument** in [`server/backup.ts`](../src/server/backup.ts) — visible to anything that can read that container's process list (`docker exec ... ps aux`). Low risk on a single-host deployment, worth knowing if the host is shared.
+- **Rate limiter is in-process memory** ([`lib/rate-limit.ts`](../src/lib/rate-limit.ts)). It is keyed by share token plus client IP and swept of expired entries every minute, but it lives in one process: it resets on restart and does not coordinate across replicas if `app` is ever scaled horizontally. Behind a reverse proxy, set `TRUSTED_PROXY=1` or every visitor shares one limit per link.
+- **`pg_dump` receives the full `DATABASE_URL` (including the password) as a process argument** in [`server/backup.ts`](../src/server/backup.ts), visible to anything that can read the worker container's process list. Low risk on a single-host deployment.
+- **Database `user.role` default is `MEMBER`**, left over from the first migration; the Prisma schema says `HANDLER`. The app always sets a role explicitly when it creates a user, so nothing reads the default today. `prisma migrate diff` reports it (and the hand-written trigram index on `Issue.title`, which is intended).
+- **Disk-space warning is per folder, not per volume type.** `GET /api/v1/system/storage` and the admin banner use `statfs` on the attachment and backup folders. On Docker Desktop (Windows/macOS) named volumes live inside the WSL2/VM disk, so the figure is that virtual disk's free space, not the host drive's.
+
+## Data
+
+- **Share links moved by `scripts/merge-companies-into-branches.ts`** now show every issue of the target company, not only the former company's issues. The script prints a warning per moved link; revoke them if that is not wanted.
+- **Issues with several site codes** in an old imported title (`[K-01/K-09] ...`) are not turned into branches by `--title-tags`; set their branch by hand.
 
 ## Test coverage
 
-- **Unit tests** ([`src/lib/domain.test.ts`](../src/lib/domain.test.ts)) cover exactly the pure, framework-free functions: `permissions.can()`, `keys.formatIssueKey/parseIssueKey`, `workflow.canTransition`, and the `reminders.ts` date-classification helpers. 5 test cases total.
-- **E2E** ([`tests/login.spec.ts`](../tests/login.spec.ts)) covers exactly one flow: sign in as the admin, land on the dashboard. It's skipped entirely if `ADMIN_EMAIL`/`ADMIN_PASSWORD` aren't set in the test environment.
-- **Everything in `src/server/*.ts` is untested** — every permission check, every transaction, every state transition, the issue-number allocation race-safety, the hard-delete cascade, the share-link token flow. This is where almost all the actual business logic and risk lives; it has zero automated coverage today.
+- **Unit tests** (`npm test`, vitest, `src/**/*.test.ts`): 113 tests in 14 files. They cover the pure helpers (permissions, keys, workflow, reminders, timezone maths, CSV, rate limiter, share codes and cookies, startup secret checks, Excel parsing) and the server functions changed in the December 2026 fixes, with Prisma mocked: attachments, share links, comments and mentions, issues, import, branches, dashboard and reports, company delete, merge script logic, backups and storage.
+- **Not unit-tested**: assignments, escalations, users, settings updates, reminders delivery, and the route handlers themselves. Prisma queries are checked for their arguments, not run against a database.
+- **E2E** ([`tests/login.spec.ts`](../tests/login.spec.ts)): one Playwright flow (sign in, see the dashboard), skipped unless `ADMIN_EMAIL`/`ADMIN_PASSWORD` are set. Run it with `npx playwright test`; it is not part of `npm test`.
 
 ## Minor / worth knowing
 
-- Attachments are served `inline` from the app's own origin for images and PDFs ([`server/http.ts`](../src/server/http.ts)'s `fileResponse()`) — same-origin, so a malicious SVG/PDF with embedded script has more reach than if served from a separate asset domain. `x-content-type-options: nosniff` is set on every attachment response. A site-wide CSP, X-Frame-Options, and Referrer-Policy are now set in [`next.config.ts`](../next.config.ts) — but the CSP's `script-src`/`style-src` include `'unsafe-inline'`, needed for the pre-paint dark-mode script in `layout.tsx` and a handful of dynamic inline colors (chart swatches, the active-nav indicator). A nonce-based CSP would close this but needs per-request header plumbing through middleware; today it still blocks framing, `object`/`embed`, and anything loaded from outside the app's own origin.
-- `updateUser()` in [`server/users.ts`](../src/server/users.ts) has two near-identical adjacent `if` blocks handling the self vs. non-self email-change path — functionally correct but worth consolidating if you touch that function.
-- `runDueReminders()` does one `prisma.notification.findUnique` per (recipient, issue) pair per cron tick to check for an existing dedup key, rather than a single batched existence check — fine at current scale, would need batching if the open-issue-with-due-date count gets large.
+- Attachments are served `inline` from the app's own origin for images and PDFs. `x-content-type-options: nosniff` is set, and a site-wide CSP, X-Frame-Options and Referrer-Policy are set in [`next.config.ts`](../next.config.ts), but the CSP allows `'unsafe-inline'` scripts and styles (pre-paint theme script, inline chart colours).
+- `updateUser()` in [`server/users.ts`](../src/server/users.ts) has two near-identical adjacent `if` blocks for the email-change path; functionally correct.
+- `runDueReminders()` checks dedup keys one notification at a time; fine at current scale.
+- Import preview numbers are the next free numbers at preview time. If someone creates an issue in the same company between preview and import, the real numbers move up by that many.
 
-## Already fixed (kept here so you don't go looking for them)
+## Fixed (kept so you don't go looking)
 
-- ~~Customers can never see a staff reply~~ — fixed: `Comment.internal` + the share checkbox in `IssueActions`, see [`features.md#comments`](features.md#comments--visibility).
-- ~~Knowledge-base folder (`issueflow-knowledge-base/`) described a different, abandoned data model (Projects/Subtasks/Kanban) and risked confusing anyone reading it as current~~ — removed from the repo entirely.
-- ~~Any HANDLER or VIEWER could see every customer company's dashboard and issues — the company dropdown was a view filter, not a security boundary~~ — fixed: per-employee `CompanyAccess` grants, default-deny, enforced at the data layer, see [`permissions.md`](permissions.md#per-company-access-companyaccess).
-- ~~A share link was a single bearer token for an entire company tier — no way to restrict it to specific people~~ — fixed: optional named recipients per link, email-verified via a signed cookie, see [`features.md#share-links`](features.md#share-links).
-- ~~No security response headers anywhere (no CSP, no X-Frame-Options, no Referrer-Policy)~~ — fixed in `next.config.ts`'s `headers()`, with the `unsafe-inline` tradeoff noted above.
+- ~~Any logged-in employee could download any attachment~~: download now requires issue participation or company access, else 404.
+- ~~Customers saw every attachment and imported Solution/Comments/Contact text through share links~~: attachments have a `shareable` flag; import notes go to an internal comment; `scripts/move-import-notes.ts` moved the old ones.
+- ~~A placeholder or build-time `BETTER_AUTH_SECRET` could reach production~~: the app, worker and bootstrap refuse to start.
+- ~~Email-gated share links could not open over plain HTTP~~: cookie `secure` follows `BETTER_AUTH_URL`.
+- ~~Share-link rate limiter keyed by token only and never pruned~~: keyed by token plus IP, swept.
+- ~~CSV export formula injection~~: cells starting with `= + - @`, tab or CR get a leading `'`.
+- ~~Mentions notified people who could not open the issue; multi-word names did not work~~.
+- ~~Containers ran as root~~: `app` and `worker` run as `node`.
+- ~~Assigned issues invisible in the assignee's lists and dashboard~~: list scope includes issues the actor takes part in.
+- ~~Date filters, displayed dates and report months used UTC~~: they use the organisation timezone.
+- ~~Imports backdated `createdAt` and skipped "duplicates"~~: imports set `reportedAt`, every row is imported.
+- ~~`deleteCompany()` deleted issues one transaction at a time~~: one transaction, files removed after commit.
+- ~~Backups grew without limit off-host and overwrote each other on the same day~~: keep counts, time stamps, attachment archives every N days.
+- ~~Dead code: `@dnd-kit/*`, `/board`, `/tags`, `/team`, `/filters`, saved filters~~: removed (migration `20261210000000_drop_saved_filters`).
+- ~~`npm test` ran the Playwright spec and failed~~: vitest only includes `src/**/*.test.ts`.

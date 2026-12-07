@@ -13,6 +13,13 @@ export async function getSettings() {
   });
 }
 
+/** The organisation's timezone for day boundaries, displayed dates and report months. Falls back to UTC. */
+export async function orgTimeZone() {
+  const settings = await prisma.appSetting.findUnique({ where: { id: "app" }, select: { timezone: true } });
+  const timeZone = settings?.timezone || "UTC";
+  return isValidTimeZone(timeZone) ? timeZone : "UTC";
+}
+
 export async function updateSettings(actor: Actor, body: unknown) {
   assertCan(actor, "settings.update");
   const input = parseBody(settingsSchema, body);

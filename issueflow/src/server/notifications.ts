@@ -22,10 +22,26 @@ export async function notify(
   await tx.notification.create({ data: input });
 }
 
-export function mentionedNames(text: string) {
-  const names = new Set<string>();
-  for (const match of text.matchAll(/(^|[\s(])@([A-Za-z][\w.'-]{0,78})/g)) {
-    names.add(match[2].toLowerCase());
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * People @-mentioned in a comment, matched by full name (so "@Ada Lovelace"
+ * works) and not only by a single word. Longer names are matched first and
+ * their text is blanked out, so "@Ann Lee" does not also notify a user named "Ann".
+ */
+export function findMentions<T extends { name: string }>(text: string, people: T[]): T[] {
+  const found: T[] = [];
+  let rest = text;
+  for (const person of [...people].sort((a, b) => b.name.length - a.name.length)) {
+    const name = person.name.trim();
+    if (!name) continue;
+    const pattern = new RegExp(`(^|[\\s(])@${escapeRegExp(name)}(?![\\w])`, "i");
+    const match = pattern.exec(rest);
+    if (!match) continue;
+    found.push(person);
+    rest = rest.slice(0, match.index) + " ".repeat(match[0].length) + rest.slice(match.index + match[0].length);
   }
-  return names;
+  return found;
 }

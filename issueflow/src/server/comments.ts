@@ -3,8 +3,8 @@ import { AppError, forbidden } from "@/lib/errors";
 import { can, type Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { commentSchema, parseBody } from "@/lib/validators";
-import { assertCan, assertIssue, writeActivity } from "@/server/access";
-import { mentionedNames, notify } from "@/server/notifications";
+import { assertCan, assertIssue, isIssueParticipant, writeActivity } from "@/server/access";
+import { findMentions, notify } from "@/server/notifications";
 import { notifyParticipants } from "@/server/participants";
 
 export async function addComment(actor: Actor, issueId: string, body: unknown) {
@@ -20,11 +20,18 @@ export async function addComment(actor: Actor, issueId: string, body: unknown) {
     await tx.comment.create({ data: { issueId: issue.id, authorId: actor.id, authorName: actor.name, body: input.body, internal } });
     await writeActivity(tx, { issueId: issue.id, actorId: actor.id, actorName: actor.name, action: "COMMENT_ADDED", newValue: input.body });
     await notifyParticipants(tx, issue, actor.id, { type: "COMMENT", title: `${actor.name} commented on ${key}`, body: input.body });
-    const names = mentionedNames(input.body);
-    if (names.size === 0) return;
-    const people = await tx.user.findMany({ where: { active: true }, select: { id: true, name: true } });
-    for (const person of people) {
-      if (!names.has(person.name.toLowerCase()) || person.id === actor.id) continue;
+    const people = await tx.user.findMany({ where: { active: true }, select: { id: true, name: true, role: true } });
+    const mentioned = findMentions(input.body, people).filter((person) => person.id !== actor.id);
+    if (mentioned.length === 0) return;
+    // A mention must not leak the comment to someone who could not open the issue.
+    const grants = await tx.companyAccess.findMany({
+      where: { companyId: issue.companyId, userId: { in: mentioned.map((person) => person.id) } },
+      select: { userId: true },
+    });
+    const granted = new Set(grants.map((grant) => grant.userId));
+    for (const person of mentioned) {
+      const admin = person.role === "ADMIN" || person.role === "SUPERADMIN";
+      if (!admin && !isIssueParticipant(person, issue) && !granted.has(person.id)) continue;
       await notify(tx, { userId: person.id, type: "MENTION", issueId: issue.id, title: `${actor.name} mentioned you on ${key}`, body: input.body });
     }
   });

@@ -1,3 +1,12 @@
+# Where data lives on the host. Each *_DIR variable may be a host path (a bind
+# mount, e.g. /srv/issueflow/postgres) or left unset to keep using the Docker
+# named volume of the same purpose. See README "Storage".
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:17
@@ -6,12 +15,13 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ${POSTGRES_DATA_DIR:-postgres_data}:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 20
+    logging: *logging
     restart: unless-stopped
 
   migrate:
@@ -22,6 +32,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    logging: *logging
     restart: "no"
 
   app:
@@ -29,11 +40,11 @@ services:
     image: issueflow:local
     env_file: .env
     ports:
-      - "3000:3000"
+      - "3001:3000"
     volumes:
-      - attachments:/data/attachments
-      - backups:/data/backups
-      - ./offhost-backups:/offhost-backups
+      - ${ATTACHMENTS_DIR:-attachments}:/data/attachments
+      - ${BACKUPS_DIR:-backups}:/data/backups
+      - ${OFFHOST_BACKUPS_DIR:-./offhost-backups}:/offhost-backups
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -43,6 +54,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 25s
+    logging: *logging
     restart: unless-stopped
 
   worker:
@@ -50,10 +62,11 @@ services:
     pull_policy: never
     env_file: .env
     command: ["npx", "tsx", "src/worker/index.ts"]
+    # Must mount the same attachments and backups as the app.
     volumes:
-      - attachments:/data/attachments
-      - backups:/data/backups
-      - ./offhost-backups:/offhost-backups
+      - ${ATTACHMENTS_DIR:-attachments}:/data/attachments
+      - ${BACKUPS_DIR:-backups}:/data/backups
+      - ${OFFHOST_BACKUPS_DIR:-./offhost-backups}:/offhost-backups
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -63,6 +76,7 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+    logging: *logging
     restart: unless-stopped
 
 volumes:

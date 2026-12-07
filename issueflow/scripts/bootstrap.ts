@@ -1,8 +1,10 @@
 import { workEmail } from "../src/lib/email";
+import { adminPasswordProblem, assertProductionSecrets } from "../src/lib/startup-checks";
 import { prisma } from "../src/lib/prisma";
 import { provisionUser } from "../src/server/users";
 
 async function main() {
+  assertProductionSecrets();
   await prisma.appSetting.upsert({
     where: { id: "app" },
     update: {},
@@ -33,6 +35,12 @@ async function main() {
   }
   if (!password) {
     console.error("Set ADMIN_PASSWORD before the first startup");
+    process.exit(1);
+  }
+  // Only matters now, when the password is about to become a real account.
+  const passwordProblem = adminPasswordProblem(password);
+  if (passwordProblem) {
+    console.error(passwordProblem);
     process.exit(1);
   }
   await provisionUser({ name, email, password, role: "SUPERADMIN" });

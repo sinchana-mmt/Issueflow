@@ -27,7 +27,6 @@ model User {
   uploadedAttachments Attachment[]
   activities          ActivityLog[]
   notifications       Notification[]
-  savedFilters        SavedFilter[]
   adminAudits         AdminAudit[]
   assignmentsMade     Assignment[]   @relation("AssignmentActor")
   assignmentsFrom     Assignment[]   @relation("AssignmentFrom")
@@ -115,6 +114,7 @@ model Company {
   issues          Issue[]
   shareLinks      ShareLink[]
   access          CompanyAccess[]
+  branches        Branch[]
 
   @@index([name])
   @@index([archivedAt])
@@ -124,6 +124,8 @@ model Issue {
   id            String      @id @default(cuid())
   companyId     String
   company       Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branchId      String?
+  branch        Branch?     @relation(fields: [branchId], references: [id], onDelete: Restrict)
   number        Int
   title         String
   description   String?
@@ -139,6 +141,8 @@ model Issue {
   dueDate       DateTime?   @db.Date
   closedAt      DateTime?
   archivedAt    DateTime?
+  /// When the customer raised the issue. createdAt is when the row was written and is never backdated.
+  reportedAt    DateTime    @default(now())
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
   comments      Comment[]
@@ -157,6 +161,23 @@ model Issue {
   @@index([closedAt])
   @@index([updatedAt])
   @@index([archivedAt])
+  @@index([reportedAt])
+  @@index([companyId, branchId])
+}
+
+/// A site or plant of a customer company (for example K-01, K-09). Issues may name one.
+model Branch {
+  id         String    @id @default(cuid())
+  companyId  String
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  code       String
+  name       String
+  contact    String?
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  issues     Issue[]
+
+  @@unique([companyId, code])
 }
 
 model Comment {
@@ -205,6 +226,7 @@ model Attachment {
   uploadedByName String
   shareLinkId    String?
   shareLink      ShareLink? @relation(fields: [shareLinkId], references: [id], onDelete: SetNull)
+  shareable      Boolean   @default(false)
   createdAt      DateTime  @default(now())
 
   @@index([issueId])
@@ -260,17 +282,6 @@ model Notification {
   @@index([userId, readAt, createdAt])
 }
 
-model SavedFilter {
-  id          String   @id @default(cuid())
-  userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name        String
-  queryString String
-  createdAt   DateTime @default(now())
-
-  @@unique([userId, name])
-}
-
 model AdminAudit {
   id         String   @id @default(cuid())
   actorId    String?
@@ -293,6 +304,7 @@ model ShareLink {
   permission  SharePermission
   expiresAt   DateTime?
   revokedAt   DateTime?
+  accessCodeHash String?
   createdById String?
   createdBy   User?           @relation(fields: [createdById], references: [id], onDelete: SetNull)
   createdAt   DateTime        @default(now())
@@ -348,6 +360,7 @@ enum SharePermission {
 }
 
 enum NotificationType {
+  ISSUE_CREATED
   ASSIGNED
   REASSIGNED
   ESCALATED

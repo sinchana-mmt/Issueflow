@@ -4,11 +4,12 @@ import { formatIssueKey } from "@/lib/keys";
 import type { Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { hashShareToken, newShareToken } from "@/lib/share-token";
+import { accessCodeFingerprint, hashAccessCode, newAccessCode, verifyAccessCode } from "@/lib/share-code";
 import { shareCookieName, signRecipientCookie, verifyRecipientCookie } from "@/lib/share-recipient";
 import type { SharePermission } from "@/lib/constants";
-import { commentSchema, parseBody, shareCreateSchema } from "@/lib/validators";
+import { commentSchema, parseBody, shareCreateSchema, shareVerifySchema } from "@/lib/validators";
 import { assertCan, assertCompany, audit, writeActivity } from "@/server/access";
-import { storeFile } from "@/server/attachments";
+import { readAttachmentForShare, storeFile } from "@/server/attachments";
 import { notifyParticipants } from "@/server/participants";
 
 export async function createShareLink(actor: Actor, companyId: string, body: unknown) {
@@ -16,6 +17,8 @@ export async function createShareLink(actor: Actor, companyId: string, body: unk
   const company = await assertCompany(companyId);
   const input = parseBody(shareCreateSchema, body);
   const token = newShareToken();
+  // Shown to staff once, here, so they can pass it to the customer separately from the link.
+  const accessCode = input.accessCode ? newAccessCode() : null;
   const link = await prisma.shareLink.create({
     data: {
       companyId: company.id,
@@ -23,11 +26,13 @@ export async function createShareLink(actor: Actor, companyId: string, body: unk
       permission: input.permission,
       expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
       createdById: actor.id,
+      accessCodeHash: accessCode ? hashAccessCode(accessCode) : null,
       recipients: input.recipients?.length ? { create: input.recipients.map((email) => ({ email })) } : undefined,
     },
   });
-  await audit(actor.id, "share.create", "shareLink", link.id, `${company.key} ${input.permission}${input.recipients?.length ? ` (${input.recipients.length} recipients)` : ""}`);
-  return { id: link.id, token, permission: link.permission, expiresAt: link.expiresAt?.toISOString() ?? null };
+  const flags = [input.recipients?.length ? `${input.recipients.length} recipients` : "", accessCode ? "access code" : ""].filter(Boolean).join(", ");
+  await audit(actor.id, "share.create", "shareLink", link.id, `${company.key} ${input.permission}${flags ? ` (${flags})` : ""}`);
+  return { id: link.id, token, accessCode, permission: link.permission, expiresAt: link.expiresAt?.toISOString() ?? null };
 }
 
 export async function revokeShareLink(actor: Actor, linkId: string) {
@@ -74,31 +79,60 @@ export async function resolveShareLink(token: string) {
 }
 
 type ResolvedShareLink = Awaited<ReturnType<typeof resolveShareLink>>;
+export type ShareAccess = ResolvedShareLink & { verifiedEmail: string | null };
+export type ShareGate = { needsEmail: boolean; needsCode: boolean };
 
-/**
- * The gate every visitor-facing share route goes through. A link with no
- * recipients behaves exactly as before — open to anyone holding the URL. A
- * link with recipients is additionally locked to those email addresses: the
- * visitor must have already verified one (POST /api/share/[token]/verify,
- * see verifyShareRecipient below) before this passes.
- */
-export async function assertShareAccess(token: string): Promise<ResolvedShareLink> {
-  const link = await resolveShareLink(token);
-  if (link.recipients.length === 0) return link;
-  const store = await cookies();
-  const cookieValue = store.get(shareCookieName(link.tokenHash))?.value;
-  const email = verifyRecipientCookie(cookieValue, link.tokenHash);
-  const isRecipient = email != null && link.recipients.some((recipient) => recipient.email === email);
-  if (!isRecipient) throw new AppError(401, "RECIPIENT_REQUIRED", "Enter your email to continue");
-  return link;
+function gateOf(link: ResolvedShareLink): ShareGate {
+  return { needsEmail: link.recipients.length > 0, needsCode: Boolean(link.accessCodeHash) };
 }
 
-export async function verifyShareRecipient(token: string, email: string) {
+/**
+ * The gate every visitor-facing share route goes through. A link with neither
+ * recipients nor an access code is open to anyone holding the URL. Otherwise
+ * the visitor must already have passed the gate (POST /api/share/[token]/verify,
+ * see verifyShareVisitor below), which leaves a signed cookie. When the link
+ * has recipients, `verifiedEmail` is the address they proved.
+ */
+export async function assertShareAccess(token: string): Promise<ShareAccess> {
   const link = await resolveShareLink(token);
-  const clean = email.trim().toLowerCase();
-  const match = link.recipients.some((recipient) => recipient.email === clean);
-  if (!match) throw forbidden("That email is not on the list for this link. Ask whoever shared it with you to add it.");
-  return { cookieName: shareCookieName(link.tokenHash), cookieValue: signRecipientCookie(link.tokenHash, clean) };
+  const gate = gateOf(link);
+  if (!gate.needsEmail && !gate.needsCode) return { ...link, verifiedEmail: null };
+  const store = await cookies();
+  const cookieValue = store.get(shareCookieName(link.tokenHash))?.value;
+  const email = verifyRecipientCookie(cookieValue, link.tokenHash, accessCodeFingerprint(link.accessCodeHash));
+  const emailOk = !gate.needsEmail || (email !== null && link.recipients.some((recipient) => recipient.email === email));
+  if (email === null || !emailOk) throw new AppError(401, "RECIPIENT_REQUIRED", "Enter your details to continue");
+  return { ...link, verifiedEmail: gate.needsEmail ? email : null };
+}
+
+/** What the gate form must ask for. Safe to show to anyone holding a valid link. */
+export async function shareGate(token: string): Promise<ShareGate> {
+  return gateOf(await resolveShareLink(token));
+}
+
+/** Loads share content, turning "needs the gate" and "not found" into values so pages can render them outside a try/catch. */
+export async function withShareGate<T>(token: string, load: () => Promise<T>): Promise<{ data: T } | { gate: ShareGate } | { missing: true }> {
+  try {
+    return { data: await load() };
+  } catch (error) {
+    if (error instanceof AppError && error.code === "RECIPIENT_REQUIRED") return { gate: await shareGate(token) };
+    return { missing: true };
+  }
+}
+
+export async function verifyShareVisitor(token: string, body: unknown) {
+  const link = await resolveShareLink(token);
+  const gate = gateOf(link);
+  const input = parseBody(shareVerifySchema, body);
+  const email = (input.email || "").trim().toLowerCase();
+  const emailOk = !gate.needsEmail || link.recipients.some((recipient) => recipient.email === email);
+  const codeOk = !gate.needsCode || (Boolean(input.code) && verifyAccessCode(input.code as string, link.accessCodeHash as string));
+  // One message for every failure, so it does not reveal which email or code was close.
+  if (!emailOk || !codeOk) throw forbidden("Those details do not match this link. Check them with whoever shared it with you.");
+  return {
+    cookieName: shareCookieName(link.tokenHash),
+    cookieValue: signRecipientCookie(link.tokenHash, gate.needsEmail ? email : "", accessCodeFingerprint(link.accessCodeHash)),
+  };
 }
 
 export async function shareIssueList(token: string) {
@@ -126,17 +160,19 @@ export async function shareIssueList(token: string) {
 export async function shareIssue(token: string, issueId: string) {
   const link = await assertShareAccess(token);
   const issue = await prisma.issue.findFirst({
-    where: { id: issueId, companyId: link.companyId },
+    where: { id: issueId, companyId: link.companyId, archivedAt: null },
     include: {
       company: { select: { key: true, name: true } },
       assignee: { select: { name: true } },
       comments: { where: { internal: false }, orderBy: { createdAt: "asc" } },
-      attachments: { orderBy: { createdAt: "asc" } },
+      attachments: { where: { shareable: true }, orderBy: { createdAt: "asc" } },
     },
   });
   if (!issue) throw new AppError(404, "NOT_FOUND", "Issue not found");
   return {
     permission: link.permission,
+    // A link restricted to named people records their verified email, so it does not ask for a name.
+    askName: !link.verifiedEmail,
     company: issue.company,
     issue: {
       id: issue.id,
@@ -160,9 +196,20 @@ export async function shareIssue(token: string, issueId: string) {
   };
 }
 
+export async function shareAttachment(token: string, attachmentId: string) {
+  const link = await assertShareAccess(token);
+  return readAttachmentForShare(link.companyId, attachmentId);
+}
+
 function allow(permission: SharePermission, needed: SharePermission) {
   const rank = { READ: 1, COMMENT: 2, UPLOAD: 3 };
   return rank[permission] >= rank[needed];
+}
+
+// A link restricted to named people records who they proved to be, not what they typed.
+function visitorName(link: ShareAccess, typed: string | undefined) {
+  if (link.verifiedEmail) return link.verifiedEmail;
+  return (typed || "").trim().slice(0, 80) || "Customer";
 }
 
 export async function shareComment(token: string, issueId: string, body: unknown) {
@@ -171,7 +218,7 @@ export async function shareComment(token: string, issueId: string, body: unknown
   const issue = await prisma.issue.findFirst({ where: { id: issueId, companyId: link.companyId }, include: { company: { select: { key: true } } } });
   if (!issue || issue.archivedAt) throw new AppError(404, "NOT_FOUND", "Issue not found");
   const input = parseBody(commentSchema, body);
-  const authorName = input.authorName || "Customer";
+  const authorName = visitorName(link, input.authorName);
   await prisma.$transaction(async (tx) => {
     await tx.comment.create({ data: { issueId: issue.id, authorName, body: input.body, shareLinkId: link.id, internal: false } });
     await writeActivity(tx, { issueId: issue.id, actorName: authorName, action: "COMMENT_ADDED", newValue: input.body });
@@ -185,6 +232,6 @@ export async function shareUpload(token: string, issueId: string, file: File, au
   if (!allow(link.permission, "UPLOAD")) throw forbidden("This link cannot upload files");
   const issue = await prisma.issue.findFirst({ where: { id: issueId, companyId: link.companyId } });
   if (!issue || issue.archivedAt) throw new AppError(404, "NOT_FOUND", "Issue not found");
-  const name = authorName.trim().slice(0, 80) || "Customer";
-  return storeFile(issue.id, file, { uploadedByName: name, actorName: name, shareLinkId: link.id });
+  const name = visitorName(link, authorName);
+  return storeFile(issue.id, file, { uploadedByName: name, actorName: name, shareLinkId: link.id, shareable: true });
 }

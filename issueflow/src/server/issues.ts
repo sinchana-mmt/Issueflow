@@ -8,13 +8,18 @@ import { canChangeStatus, canEditIssue, type Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import type { IssueCard } from "@/lib/types";
 import { issueCreateSchema, issuePatchSchema, parseBody } from "@/lib/validators";
+import { localDateTime, parseDateTimeInZone } from "@/lib/timezone";
 import { assertTransition } from "@/lib/workflow";
 import { storedPath } from "@/server/attachments";
+import { assertBranchForCompany } from "@/server/branches";
 import { assertActiveEmployee, assertCan, assertCompany, assertCompanyAccess, assertIssue, audit, isIssueParticipant, issueCompanyScopeWhere, writeActivity } from "@/server/access";
+import { notify } from "@/server/notifications";
 import { notifyParticipants } from "@/server/participants";
+import { orgTimeZone } from "@/server/settings";
 
 const listInclude = {
   company: { select: { id: true, key: true, name: true, compId: true } },
+  branch: { select: { id: true, code: true, name: true } },
   assignee: { select: { id: true, name: true } },
   reporter: { select: { id: true, name: true } },
   escalatedTo: { select: { id: true, name: true } },
@@ -23,7 +28,8 @@ const listInclude = {
 type ListRow = Prisma.IssueGetPayload<{ include: typeof listInclude }>;
 
 export async function listIssues(actor: Actor, query: IssueListQuery) {
-  const where: Prisma.IssueWhereInput = { AND: [issueWhere(query, actor.id), issueCompanyScopeWhere(actor)] };
+  const timeZone = await orgTimeZone();
+  const where: Prisma.IssueWhereInput = { AND: [issueWhere(query, actor.id, timeZone), issueCompanyScopeWhere(actor)] };
   const [total, rows] = await prisma.$transaction([
     prisma.issue.count({ where }),
     prisma.issue.findMany({
@@ -86,6 +92,7 @@ export async function getIssue(issueId: string, actor?: Actor) {
       createdAt: file.createdAt.toISOString(),
       uploadedByName: file.uploadedByName,
       uploadedById: file.uploadedById,
+      shareable: file.shareable,
     })),
     activity: issue.activities.map((entry) => ({
       id: entry.id,
@@ -123,6 +130,13 @@ export async function createIssue(actor: Actor, body: unknown) {
     assertCan(actor, "issue.assign");
     await assertActiveEmployee(input.assigneeId);
   }
+  const branch = await assertBranchForCompany(prisma, company.id, input.branchId);
+  const reportedAt = await reportedAtFrom(input.reportedAt);
+  // Admins hear about every new issue. Duplicates are allowed: nothing here checks for an existing issue with the same title.
+  const admins = await prisma.user.findMany({
+    where: { active: true, role: { in: ["ADMIN", "SUPERADMIN"] }, id: { not: actor.id } },
+    select: { id: true },
+  });
   const issueId = await prisma.$transaction(async (tx) => {
     const updated = await tx.company.update({
       where: { id: company.id },
@@ -133,6 +147,7 @@ export async function createIssue(actor: Actor, body: unknown) {
     const created = await tx.issue.create({
       data: {
         companyId: company.id,
+        branchId: branch?.id ?? null,
         number,
         title: input.title,
         description: input.description || null,
@@ -142,10 +157,16 @@ export async function createIssue(actor: Actor, body: unknown) {
         reporterId: actor.id,
         reporterName: actor.name,
         dueDate: asDate(input.dueDate),
+        reportedAt: reportedAt ?? undefined,
         closedAt: input.status === "CLOSED" ? new Date() : null,
       },
     });
     await writeActivity(tx, { issueId: created.id, actorId: actor.id, actorName: actor.name, action: "ISSUE_CREATED", newValue: input.title });
+    const label = formatIssueKey(updated.key, number);
+    for (const admin of admins) {
+      if (admin.id === input.assigneeId) continue; // they get the "Assigned" notification below
+      await notify(tx, { userId: admin.id, type: "ISSUE_CREATED", issueId: created.id, title: `New issue ${label}`, body: `${company.name}: ${input.title}` });
+    }
     if (input.assigneeId) {
       await tx.assignment.create({
         data: { issueId: created.id, actorId: actor.id, actorName: actor.name, toUserId: input.assigneeId },
@@ -171,7 +192,7 @@ export async function updateIssue(actor: Actor, issueId: string, body: unknown) 
   if (current.archivedAt && input.archived !== false) {
     throw new AppError(400, "VALIDATION_ERROR", "Restore the issue before editing it");
   }
-  const editingFields = input.title != null || input.description !== undefined || input.dueDate !== undefined;
+  const editingFields = input.title != null || input.description !== undefined || input.dueDate !== undefined || input.branchId !== undefined || input.reportedAt !== undefined;
   const changingStatus = Boolean(input.status && input.status !== current.status);
   const changingPriority = Boolean(input.priority && input.priority !== current.priority);
   const archiving = input.archived != null && Boolean(current.archivedAt) !== input.archived;
@@ -181,6 +202,9 @@ export async function updateIssue(actor: Actor, issueId: string, body: unknown) 
   }
   if (archiving) assertCan(actor, "issue.archive");
   if (changingStatus) assertTransition(current.status, input.status as IssueStatus);
+  const branch = input.branchId !== undefined ? await assertBranchForCompany(prisma, current.companyId, input.branchId) : undefined;
+  const reportedAt = input.reportedAt !== undefined ? await reportedAtFrom(input.reportedAt) : undefined;
+  const timeZone = reportedAt ? await orgTimeZone() : "UTC";
 
   await prisma.$transaction(async (tx) => {
     const data: Prisma.IssueUpdateInput = {};
@@ -200,6 +224,14 @@ export async function updateIssue(actor: Actor, issueId: string, body: unknown) 
     if (input.dueDate !== undefined && input.dueDate !== dateLabel(current.dueDate)) {
       data.dueDate = asDate(input.dueDate);
       changes.push({ action: "DUE_DATE_CHANGED", field: "dueDate", oldValue: dateLabel(current.dueDate), newValue: input.dueDate });
+    }
+    if (branch !== undefined && (branch?.id ?? null) !== current.branchId) {
+      data.branch = branch ? { connect: { id: branch.id } } : { disconnect: true };
+      changes.push({ action: "BRANCH_CHANGED", field: "branch", oldValue: current.branch?.code ?? null, newValue: branch?.code ?? null });
+    }
+    if (reportedAt && reportedAt.getTime() !== current.reportedAt.getTime()) {
+      data.reportedAt = reportedAt;
+      changes.push({ action: "REPORTED_AT_CHANGED", field: "reportedAt", oldValue: localDateTime(current.reportedAt, timeZone), newValue: localDateTime(reportedAt, timeZone) });
     }
     if (archiving) {
       data.archivedAt = input.archived ? new Date() : null;
@@ -247,8 +279,10 @@ export function serializeCard(issue: ListRow): IssueCard {
     closedAt: issue.closedAt?.toISOString() ?? null,
     updatedAt: issue.updatedAt.toISOString(),
     createdAt: issue.createdAt.toISOString(),
+    reportedAt: issue.reportedAt.toISOString(),
     archivedAt: issue.archivedAt?.toISOString() ?? null,
     company: issue.company,
+    branch: issue.branch,
     assigneeId: issue.assigneeId,
     assignee: issue.assignee,
     reporterId: issue.reporterId,
@@ -273,6 +307,15 @@ export async function deleteIssue(actor: Actor, issueId: string) {
   await Promise.all(files.map((file) => fs.unlink(storedPath(file.storedName)).catch(() => undefined)));
   await audit(actor.id, "issue.delete", "issue", issueId, key);
   return { deleted: true, key };
+}
+
+/** "Reported on" from the form, read in the organisation timezone. Not in the future (a minute of clock skew is allowed). */
+async function reportedAtFrom(value: string | null | undefined) {
+  if (!value) return null;
+  const date = parseDateTimeInZone(value, await orgTimeZone());
+  if (!date) throw new AppError(400, "VALIDATION_ERROR", "Enter the reported date and time as YYYY-MM-DD HH:mm");
+  if (date.getTime() > Date.now() + 60_000) throw new AppError(400, "VALIDATION_ERROR", "The reported date cannot be in the future");
+  return date;
 }
 
 function asDate(value: string | null | undefined) {

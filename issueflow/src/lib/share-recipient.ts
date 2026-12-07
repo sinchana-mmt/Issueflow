@@ -2,37 +2,39 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { runtimeEnv } from "@/lib/env";
 
 /**
- * Proves a visitor verified one email against one specific share link,
- * without a server-side session table. The cookie holds the token's hash and
- * the verified email, HMAC-signed with the app's own auth secret so it can't
- * be forged — reusing BETTER_AUTH_SECRET avoids a second required env var,
- * and it never leaves the server either way.
+ * Proves a visitor passed a share link's gate (a listed email, an access code,
+ * or both), without a server-side session table. The cookie holds the token's
+ * hash, a fingerprint of the link's access code, and the verified email,
+ * HMAC-signed with the app's own auth secret so it can't be forged. The
+ * fingerprint means adding or changing a code invalidates older cookies.
  */
 export function shareCookieName(tokenHash: string) {
   return `sf_${tokenHash.slice(0, 20)}`;
 }
 
-export function signRecipientCookie(tokenHash: string, email: string) {
-  const payload = `${tokenHash}:${email.trim().toLowerCase()}`;
-  const signature = createHmac("sha256", runtimeEnv.authSecret()).update(payload).digest("base64url");
-  return `${Buffer.from(payload, "utf8").toString("base64url")}.${signature}`;
+function sign(payload: string) {
+  return createHmac("sha256", runtimeEnv.authSecret()).update(payload).digest("base64url");
 }
 
-/** Returns the verified email if the cookie is a valid, unforged signature for this exact link. */
-export function verifyRecipientCookie(cookieValue: string | undefined, tokenHash: string): string | null {
+export function signRecipientCookie(tokenHash: string, email: string, fingerprint = "-") {
+  const payload = `${tokenHash}:${fingerprint}:${email.trim().toLowerCase()}`;
+  return `${Buffer.from(payload, "utf8").toString("base64url")}.${sign(payload)}`;
+}
+
+/** Returns the verified email ("" for a code-only link) if the cookie is a valid signature for this exact link, else null. */
+export function verifyRecipientCookie(cookieValue: string | undefined, tokenHash: string, fingerprint = "-"): string | null {
   if (!cookieValue) return null;
   const [payloadB64, signature] = cookieValue.split(".");
   if (!payloadB64 || !signature) return null;
   const payload = Buffer.from(payloadB64, "base64url").toString("utf8");
-  const expected = createHmac("sha256", runtimeEnv.authSecret()).update(payload).digest("base64url");
   const a = Buffer.from(signature);
-  const b = Buffer.from(expected);
+  const b = Buffer.from(sign(payload));
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-  const separator = payload.indexOf(":");
-  if (separator < 0) return null;
-  const [linkHash, email] = [payload.slice(0, separator), payload.slice(separator + 1)];
-  if (linkHash !== tokenHash) return null;
-  return email;
+  const first = payload.indexOf(":");
+  const second = payload.indexOf(":", first + 1);
+  if (first < 0 || second < 0) return null;
+  if (payload.slice(0, first) !== tokenHash || payload.slice(first + 1, second) !== fingerprint) return null;
+  return payload.slice(second + 1);
 }
 
 const emailShape = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

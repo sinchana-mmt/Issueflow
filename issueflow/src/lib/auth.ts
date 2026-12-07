@@ -8,7 +8,7 @@ const env = process.env;
 export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
   baseURL: runtimeEnv.authUrl(),
-  trustedOrigins: [runtimeEnv.authUrl(), "http://localhost:3000"],
+  trustedOrigins: [runtimeEnv.authUrl()],
   database: prismaAdapter(prisma, { provider: "postgresql" }),
   emailAndPassword: {
     enabled: true,
@@ -41,7 +41,7 @@ export const auth = betterAuth({
     },
   },
   advanced: {
-    useSecureCookies: runtimeEnv.authUrl().startsWith("https://"),
+    useSecureCookies: runtimeEnv.secureCookies(),
   },
   databaseHooks: {
     session: {

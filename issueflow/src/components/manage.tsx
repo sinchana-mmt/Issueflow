@@ -166,7 +166,7 @@ function splitEmails(raw: string) {
 
 export function ShareForm({ companyId }: { companyId: string }) {
   const { error, run } = useRefresh();
-  const [token, setToken] = useState("");
+  const [created, setCreated] = useState<{ token: string; accessCode: string | null } | null>(null);
   return (
     <form
       className="grid gap-3 rounded-xl border border-line bg-panel p-4 shadow-card md:grid-cols-2"
@@ -176,11 +176,11 @@ export function ShareForm({ companyId }: { companyId: string }) {
         const expiresAt = typeof data.expiresAt === "string" && data.expiresAt ? new Date(data.expiresAt).toISOString() : null;
         const recipients = typeof data.recipients === "string" ? splitEmails(data.recipients) : [];
         void run(async () => {
-          const created = await send<{ token: string }>(`/api/v1/companies/${companyId}/share-links`, {
+          const result = await send<{ token: string; accessCode: string | null }>(`/api/v1/companies/${companyId}/share-links`, {
             method: "POST",
-            body: JSON.stringify({ permission: data.permission, expiresAt, recipients }),
+            body: JSON.stringify({ permission: data.permission, expiresAt, recipients, accessCode: data.accessCode === "on" }),
           });
-          setToken(created.token);
+          setCreated(result);
         });
       }}
     >
@@ -194,8 +194,17 @@ export function ShareForm({ companyId }: { companyId: string }) {
         </Field>
         <p className="mt-1 text-xs text-faint">Leave empty for the old behavior: anyone holding the link can open it. Add one or more emails to require a matching email before it opens.</p>
       </div>
+      <label className="flex items-center gap-2 text-sm text-muted md:col-span-2">
+        <input type="checkbox" name="accessCode" className="h-4 w-4 accent-accent" />
+        Also require an access code (generated now; give it to the customer separately from the link)
+      </label>
       {error ? <p className="text-sm text-danger md:col-span-2">{error}</p> : null}
-      {token ? <p className="text-sm text-ok md:col-span-2 break-all">Link created. Copy it now. It will not be shown again: {typeof window === "undefined" ? "" : `${window.location.origin}/share/${token}`}</p> : null}
+      {created ? (
+        <div className="space-y-1 text-sm text-ok md:col-span-2">
+          <p className="break-all">Link created. Copy it now. It will not be shown again: {typeof window === "undefined" ? "" : `${window.location.origin}/share/${created.token}`}</p>
+          {created.accessCode ? <p>Access code (shown once): <span className="font-mono text-base font-semibold">{created.accessCode}</span></p> : null}
+        </div>
+      ) : null}
       <Button type="submit">Create share link</Button>
     </form>
   );
@@ -300,6 +309,89 @@ export function CompanyAccessPanel({
   );
 }
 
+type BranchRow = { id: string; code: string; name: string; contact: string; archivedAt: string | null; issueCount: number };
+
+/** Create, rename and archive the branches (sites/plants) of a customer company. */
+export function BranchPanel({ companyId, branches, canManage }: { companyId: string; branches: BranchRow[]; canManage: boolean }) {
+  const { error, message, setMessage, run } = useRefresh();
+  const [editing, setEditing] = useState("");
+  return (
+    <div className="space-y-2">
+      {branches.length === 0 ? <p className="text-sm text-muted">No branches. Issues of this company have no branch.</p> : (
+        <ul className="divide-y divide-line rounded-xl border border-line bg-panel shadow-card">
+          {branches.map((branch) => (
+            <li key={branch.id} className="px-4 py-2.5 text-sm">
+              {editing === branch.id ? (
+                <form
+                  className="grid gap-2 md:grid-cols-[120px_1fr_1fr_auto]"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+                    void run(async () => {
+                      await send(`/api/v1/branches/${branch.id}`, { method: "PATCH", body: JSON.stringify({ ...data, contact: data.contact || null }) });
+                      setEditing("");
+                      setMessage("Branch saved.");
+                    });
+                  }}
+                >
+                  <Input name="code" defaultValue={branch.code} required aria-label="Branch code" />
+                  <Input name="name" defaultValue={branch.name} required aria-label="Branch name" />
+                  <Input name="contact" defaultValue={branch.contact} aria-label="Contact" placeholder="Contact" />
+                  <div className="flex gap-2">
+                    <Button type="submit" className="h-9 px-3 text-xs">Save</Button>
+                    <Button type="button" variant="ghost" className="h-9 px-3 text-xs" onClick={() => setEditing("")}>Cancel</Button>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium"><span className="font-mono">{branch.code}</span> · {branch.name}{branch.archivedAt ? " (archived)" : ""}</p>
+                    <p className="truncate text-xs text-faint">{branch.issueCount} issue{branch.issueCount === 1 ? "" : "s"}{branch.contact ? ` · ${branch.contact}` : ""}</p>
+                  </div>
+                  {canManage ? (
+                    <div className="flex shrink-0 gap-2 text-xs">
+                      <button type="button" className="text-accent-2" onClick={() => setEditing(branch.id)}>Edit</button>
+                      <button
+                        type="button"
+                        className="text-accent-2"
+                        onClick={() => void run(() => send(`/api/v1/branches/${branch.id}`, { method: "PATCH", body: JSON.stringify({ archived: !branch.archivedAt }) }))}
+                      >
+                        {branch.archivedAt ? "Restore" : "Archive"}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canManage ? (
+        <form
+          className="grid gap-2 rounded-xl border border-line bg-panel p-3 shadow-card md:grid-cols-[120px_1fr_1fr_auto]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const data = Object.fromEntries(new FormData(form).entries());
+            void run(async () => {
+              await send(`/api/v1/companies/${companyId}/branches`, { method: "POST", body: JSON.stringify({ ...data, contact: data.contact || null }) });
+              form.reset();
+              setMessage("Branch added.");
+            });
+          }}
+        >
+          <Input name="code" required placeholder="Code, e.g. K-01" aria-label="New branch code" />
+          <Input name="name" required placeholder="Name, e.g. Mysore plant" aria-label="New branch name" />
+          <Input name="contact" placeholder="Contact (optional)" aria-label="New branch contact" />
+          <Button type="submit" className="h-10 px-3 text-sm">Add branch</Button>
+        </form>
+      ) : null}
+      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {message ? <p className="text-sm text-ok">{message}</p> : null}
+    </div>
+  );
+}
+
 export function ProfileForm({ userId, name }: { userId: string; name: string }) {
   const { error, message, setMessage, run } = useRefresh();
   return (
@@ -373,18 +465,28 @@ export function ReadOne({ id }: { id: string }) {
 
 export function IssueForm({
   companies,
+  branches,
   people,
   defaultCompanyId,
   canAssign,
+  reportedDefault,
+  timeZone,
 }: {
   companies: { id: string; name: string; key: string; archivedAt: string | null }[];
+  /** Active branches of the active companies; the dropdown shows those of the chosen company. */
+  branches: { id: string; companyId: string; code: string; name: string }[];
   people: { id: string; name: string }[];
   defaultCompanyId: string;
   canAssign: boolean;
+  /** "Now" in the organisation timezone, as YYYY-MM-DDTHH:mm. */
+  reportedDefault: string;
+  timeZone: string;
 }) {
   const router = useRouter();
   const [error, setError] = useState("");
   const active = companies.filter((company) => !company.archivedAt);
+  const [companyId, setCompanyId] = useState(active.some((company) => company.id === defaultCompanyId) ? defaultCompanyId : active[0]?.id || "");
+  const companyBranches = branches.filter((branch) => branch.companyId === companyId);
   return (
     <form
       className="grid max-w-3xl gap-3 rounded-xl border border-line bg-panel p-4 shadow-card"
@@ -398,6 +500,7 @@ export function IssueForm({
             body: JSON.stringify({
               ...data,
               assigneeId: data.assigneeId || null,
+              branchId: data.branchId || null,
               dueDate: data.dueDate || null,
             }),
           });
@@ -409,10 +512,19 @@ export function IssueForm({
       }}
     >
       <Field label="Customer company">
-        <Select name="companyId" defaultValue={defaultCompanyId || active[0]?.id} required>
+        <Select name="companyId" value={companyId} onChange={(event) => setCompanyId(event.target.value)} required>
           {active.map((company) => <option key={company.id} value={company.id}>{company.name} ({company.key})</option>)}
         </Select>
       </Field>
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label="Branch">
+          <Select key={companyId} name="branchId" defaultValue="">
+            <option value="">{companyBranches.length ? "No branch" : "This company has no branches"}</option>
+            {companyBranches.map((branch) => <option key={branch.id} value={branch.id}>{branch.code}{branch.name !== branch.code ? ` · ${branch.name}` : ""}</option>)}
+          </Select>
+        </Field>
+        <Field label={`Reported on (${timeZone})`}><Input name="reportedAt" type="datetime-local" defaultValue={reportedDefault} max={reportedDefault} required /></Field>
+      </div>
       <Field label="Title"><Input name="title" required /></Field>
       <p className="text-xs text-muted">The issue ID is assigned when you save it: the company code plus the next number, such as ACME-0001. Deleted numbers are not reused.</p>
       <Field label="Description"><MarkdownField name="description" /></Field>

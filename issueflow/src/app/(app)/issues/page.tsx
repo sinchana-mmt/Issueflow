@@ -8,8 +8,11 @@ import { ISSUE_STATUSES, PRIORITIES, PRIORITY_LABEL, STATUS_LABEL } from "@/lib/
 import { parseIssueQuery } from "@/lib/issue-query";
 import { can } from "@/lib/permissions";
 import { getActor } from "@/lib/session";
+import { localDate, localDateTime } from "@/lib/timezone";
+import { branchesForCompanies } from "@/server/branches";
 import { companyContext } from "@/server/companies";
 import { listIssues } from "@/server/issues";
+import { orgTimeZone } from "@/server/settings";
 import { listPeople } from "@/server/users";
 
 export const metadata = { title: "Issues" };
@@ -20,7 +23,13 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
   const params = await searchParams;
   const context = await companyContext(actor);
   const query = parseIssueQuery(params, { companyId: context.companyId || undefined });
-  const [result, people] = await Promise.all([listIssues(actor, query), listPeople()]);
+  const [result, people, timeZone, branches] = await Promise.all([
+    listIssues(actor, query),
+    listPeople(),
+    orgTimeZone(),
+    branchesForCompanies(query.companyId ? [query.companyId] : context.companies.map((company) => company.id)),
+  ]);
+  const companyKey = new Map(context.companies.map((company) => [company.id, company.key]));
   const pages = Math.max(1, Math.ceil(result.total / result.pageSize));
   const canDeleteIssues = can(actor, "issue.archive");
   return (
@@ -54,6 +63,11 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
           <option value="all">All companies</option>
           {context.companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}
         </select>
+        <select name="branchId" defaultValue={query.branchId || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Branch">
+          <option value="">Any branch</option>
+          <option value="none">No branch</option>
+          {branches.map((branch) => <option key={branch.id} value={branch.id}>{query.companyId ? "" : `${companyKey.get(branch.companyId) || ""} · `}{branch.code} {branch.name !== branch.code ? `(${branch.name})` : ""}</option>)}
+        </select>
         <select name="status" defaultValue={query.status[0] || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
           <option value="">Any status</option>
           {ISSUE_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
@@ -75,13 +89,13 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
           <option value="">Any escalation</option>
           {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
         </select>
-        <input name="createdFrom" type="date" defaultValue={query.createdFrom || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Created from" />
-        <input name="createdTo" type="date" defaultValue={query.createdTo || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Created to" />
-        <input name="closedFrom" type="date" defaultValue={query.closedFrom || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Closed from" />
-        <input name="closedTo" type="date" defaultValue={query.closedTo || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Closed to" />
+        <input name="createdFrom" type="date" defaultValue={query.createdFrom || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Reported from" title="Reported from" />
+        <input name="createdTo" type="date" defaultValue={query.createdTo || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Reported to" title="Reported to" />
+        <input name="closedFrom" type="date" defaultValue={query.closedFrom || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Closed from" title="Closed from" />
+        <input name="closedTo" type="date" defaultValue={query.closedTo || ""} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm" aria-label="Closed to" title="Closed to" />
         <select name="sort" defaultValue={query.sort} className="h-10 rounded-md border border-line bg-canvas px-2 text-sm">
           <option value="updatedAt">Updated</option>
-          <option value="createdAt">Created</option>
+          <option value="reportedAt">Reported</option>
           <option value="priority">Priority</option>
           <option value="dueDate">Due date</option>
         </select>
@@ -93,22 +107,24 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
         <button className="h-10 rounded-md bg-accent px-3 text-sm font-medium text-on-accent" type="submit">Apply</button>
       </form>
       <div className="overflow-x-auto rounded-xl border border-line bg-panel shadow-card">
-        <table className="w-full min-w-[760px] text-left text-sm">
+        <table className="w-full min-w-[900px] text-left text-sm">
           <thead className="bg-sidebar text-xs uppercase tracking-wide text-muted">
             <tr>
               <th className="px-3 py-2"><span className="sr-only">Select</span></th>
               <th className="px-3 py-2">Issue</th>
               <th className="px-3 py-2">Company</th>
+              <th className="px-3 py-2">Branch</th>
               <th className="px-3 py-2">Status</th>
               <th className="px-3 py-2">Priority</th>
               <th className="px-3 py-2">Assignee</th>
+              <th className="px-3 py-2">Reported</th>
               <th className="px-3 py-2">Updated</th>
               <th className="px-3 py-2 text-right">Actions</th>
             </tr>
           </thead>
           <tbody>
             {result.issues.length === 0 ? (
-              <tr><td className="px-3 py-6 text-muted" colSpan={8}>No issues match these filters.</td></tr>
+              <tr><td className="px-3 py-6 text-muted" colSpan={10}>No issues match these filters.</td></tr>
             ) : null}
             {result.issues.map((issue) => (
               <tr key={issue.id} className="border-t border-line">
@@ -118,10 +134,12 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
                   <div className="truncate font-medium">{issue.title}</div>
                 </td>
                 <td className="px-3 py-3 text-muted">{issue.company.name}</td>
+                <td className="px-3 py-3 text-muted" title={issue.branch?.name}>{issue.branch?.code || "-"}</td>
                 <td className="px-3 py-3"><StatusBadge status={issue.status} /></td>
                 <td className="px-3 py-3"><PriorityBadge priority={issue.priority} /></td>
                 <td className="px-3 py-3">{issue.assignee?.name || "Unassigned"}</td>
-                <td className="px-3 py-3 text-muted">{issue.updatedAt.slice(0, 10)}</td>
+                <td className="px-3 py-3 text-muted" title={localDateTime(issue.reportedAt, timeZone)}>{localDate(issue.reportedAt, timeZone)}</td>
+                <td className="px-3 py-3 text-muted">{localDate(issue.updatedAt, timeZone)}</td>
                 <td className="px-3 py-3">
                   <IssueRowActions
                     issueId={issue.id}

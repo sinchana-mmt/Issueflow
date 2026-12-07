@@ -1,12 +1,12 @@
 import { AppError } from "@/lib/errors";
-import { rateLimit } from "@/lib/rate-limit";
+import { rateLimitShare } from "@/lib/rate-limit";
 import { errorResponse } from "@/server/http";
 import { shareUpload } from "@/server/share";
 
 export async function POST(request: Request, context: { params: Promise<{ token: string; issueId: string }> }) {
   try {
     const { token, issueId } = await context.params;
-    rateLimit(`share-upload:${token}`, 20, 10 * 60 * 1000);
+    rateLimitShare(request, "share-upload", token, 20, 10 * 60 * 1000);
     const form = await request.formData();
     const file = form.get("file");
     const authorName = String(form.get("authorName") || "");
