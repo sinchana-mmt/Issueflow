@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { runtimeEnv } from "@/lib/env";
-import { hasFullCompanyAccess, type Actor } from "@/lib/permissions";
+import { isAdmin, type Actor } from "@/lib/permissions";
 import { forbidden } from "@/lib/errors";
 
 /** Below this share of free space the admin banner appears. */
@@ -26,7 +26,7 @@ export async function diskSpace(label: string, path: string): Promise<StorageLoc
  * sizes are not for everyone, and /api/health stays public without details.
  */
 export async function storageStatus(actor: Actor) {
-  if (!hasFullCompanyAccess(actor)) throw forbidden();
+  if (!isAdmin(actor)) throw forbidden();
   const folders: [string, string][] = [
     ["Attachments", runtimeEnv.attachmentDir()],
     ["Backups", runtimeEnv.backupDir()],

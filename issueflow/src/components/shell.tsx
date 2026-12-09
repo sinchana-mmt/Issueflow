@@ -6,16 +6,16 @@ import { useState } from "react";
 import { Bell, Building2, LayoutDashboard, List, LogOut, Menu, Plus, Search, Settings, Users, X, BarChart3 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { ROLE_LABEL } from "@/lib/constants";
-import { can, type Actor } from "@/lib/permissions";
+import { can, type Action, type Actor } from "@/lib/permissions";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { cn, send } from "@/lib/ui";
 
-const links = [
+const links: { href: string; label: string; icon: typeof Bell; action?: Action }[] = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/issues", label: "Issues", icon: List },
-  { href: "/companies", label: "Customer Companies", icon: Building2 },
-  { href: "/employees", label: "Employees", icon: Users },
-  { href: "/reports", label: "Reports", icon: BarChart3 },
+  { href: "/companies", label: "Customer Companies", icon: Building2, action: "company.manage" },
+  { href: "/employees", label: "Employees", icon: Users, action: "user.manage" },
+  { href: "/reports", label: "Reports", icon: BarChart3, action: "report.read" },
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/settings", label: "Administration", icon: Settings },
 ];
@@ -36,7 +36,8 @@ export function Shell({
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const visible = links;
+  // Handlers and viewers get the issue pages only; admin areas stay hidden.
+  const visible = links.filter((link) => !link.action || can(actor, link.action));
   const title = visible.find((link) => (link.href === "/" ? pathname === "/" : pathname.startsWith(link.href)))?.label || "IssueFlow";
 
   return (

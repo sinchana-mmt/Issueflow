@@ -27,15 +27,9 @@ beforeEach(() => {
 });
 
 describe("issueCompanyScopeWhere", () => {
-  it("lets a handler see granted companies and every issue they take part in", () => {
-    expect(issueCompanyScopeWhere(handler)).toEqual({
-      OR: [
-        { company: { access: { some: { userId: "handler" } } } },
-        { assigneeId: "handler" },
-        { reporterId: "handler" },
-        { escalatedToId: "handler" },
-      ],
-    });
+  it("does not restrict handlers or viewers to granted companies", () => {
+    expect(issueCompanyScopeWhere(handler)).toEqual({});
+    expect(issueCompanyScopeWhere(actor("VIEWER"))).toEqual({});
   });
 
   it("does not restrict admins", () => {

@@ -34,16 +34,15 @@ describe("findMentions", () => {
 });
 
 describe("addComment mentions", () => {
-  it("notifies only mentioned people who could open the issue", async () => {
+  it("notifies everyone mentioned, since every employee can open every issue", async () => {
     db.user.findMany.mockResolvedValue([
       { id: "boss", name: "Big Boss", role: "ADMIN" },
       { id: "asha", name: "Asha Rao", role: "HANDLER" },
       { id: "granted", name: "Gita Nair", role: "HANDLER" },
       { id: "outsider", name: "Omar Shah", role: "HANDLER" },
     ]);
-    db.companyAccess.findMany.mockResolvedValue([{ userId: "granted" }]);
     await addComment(actor, "i1", { body: "@Big Boss @Asha Rao @Gita Nair @Omar Shah please look" });
-    expect(notified().sort()).toEqual(["asha", "boss", "granted"]);
+    expect(notified().sort()).toEqual(["asha", "boss", "granted", "outsider"]);
   });
 
   it("does nothing extra when nobody is mentioned", async () => {

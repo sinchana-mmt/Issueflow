@@ -10,6 +10,7 @@ export const metadata = { title: "Customer companies" };
 export default async function CompaniesPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const actor = await getActor();
   if (!actor) redirect("/login");
+  if (!can(actor, "company.manage")) redirect("/");
   const { q } = await searchParams;
   const companies = await listCompanies(q || "", actor);
   return (

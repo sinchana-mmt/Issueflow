@@ -30,12 +30,15 @@ export type Action =
   | "settings.update"
   | "audit.read";
 
-const viewer = new Set<Action>(["report.read"]);
+// VIEWER: reads issues and the dashboard only (reading needs no action).
+const viewer = new Set<Action>([]);
 
+// HANDLER: read/write on issues, including assigning them. Nothing else.
 const handler = new Set<Action>([
   ...viewer,
   "issue.create",
   "issue.update",
+  "issue.assign",
   "issue.escalate",
   "issue.status",
   "comment.create",
@@ -45,10 +48,9 @@ const handler = new Set<Action>([
 const admin = new Set<Action>([
   ...handler,
   "company.manage",
-  "company.access.manage",
   "user.manage",
+  "report.read",
   "issue.import",
-  "issue.assign",
   "issue.archive",
   "comment.delete",
   "attachment.delete",
@@ -64,23 +66,24 @@ export function can(actor: Actor, action: Action) {
   return viewer.has(action);
 }
 
-export function canEditIssue(actor: Actor, issue: { assigneeId: string | null; reporterId: string | null }) {
-  if (!can(actor, "issue.update")) return false;
-  if (actor.role === "SUPERADMIN" || actor.role === "ADMIN") return true;
-  return issue.assigneeId === actor.id || issue.reporterId === actor.id;
+// Handlers have read/write on every issue, not only their own.
+export function canEditIssue(actor: Actor) {
+  return can(actor, "issue.update");
 }
 
-export function canChangeStatus(actor: Actor, issue: { assigneeId: string | null }) {
-  if (!can(actor, "issue.status")) return false;
-  if (actor.role === "SUPERADMIN" || actor.role === "ADMIN") return true;
-  return issue.assigneeId === actor.id;
+export function canChangeStatus(actor: Actor) {
+  return can(actor, "issue.status");
 }
 
 /**
- * Admins manage company access grants, so they always see every company —
- * otherwise an admin could lock themself out of a company they need to
- * administer. Only HANDLER and VIEWER are restricted to granted companies.
+ * Every active employee sees every company and its issues, so the dashboard
+ * and issue lists are the same for everyone. (Per-company grants are no longer
+ * used to restrict anyone.)
  */
 export function hasFullCompanyAccess(actor: Actor) {
-  return actor.role === "SUPERADMIN" || actor.role === "ADMIN";
+  return actor.active;
+}
+
+export function isAdmin(actor: Actor) {
+  return actor.active && (actor.role === "SUPERADMIN" || actor.role === "ADMIN");
 }

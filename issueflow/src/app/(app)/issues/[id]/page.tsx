@@ -50,14 +50,14 @@ export default async function IssuePage({ params }: { params: Promise<{ id: stri
       </div>
       <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
         <div className="space-y-4">
-          {canEditIssue(actor, issue) ? <DescriptionEditor issueId={issue.id} html={descriptionHtml} /> : (
+          {canEditIssue(actor) ? <DescriptionEditor issueId={issue.id} html={descriptionHtml} /> : (
             <article className="markdown rounded-xl border border-line bg-panel p-4 text-sm shadow-card" dangerouslySetInnerHTML={{ __html: descriptionHtml || "<p class='text-faint'>No description.</p>" }} />
           )}
           <IssueActions
             issue={issue}
             people={people}
-            canEdit={canEditIssue(actor, issue)}
-            canStatus={canChangeStatus(actor, issue)}
+            canEdit={canEditIssue(actor)}
+            canStatus={canChangeStatus(actor)}
             canAssign={can(actor, "issue.assign")}
             canEscalate={can(actor, "issue.escalate")}
             canDelete={can(actor, "issue.archive")}

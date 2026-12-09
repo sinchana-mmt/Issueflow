@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { Shell } from "@/components/shell";
-import { hasFullCompanyAccess } from "@/lib/permissions";
+import { isAdmin } from "@/lib/permissions";
 import { getActor } from "@/lib/session";
 import { companyContext } from "@/server/companies";
 import { listNotifications } from "@/server/reminders";
@@ -14,7 +14,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const [notes, context, storage] = await Promise.all([
     listNotifications(actor),
     companyContext(actor),
-    hasFullCompanyAccess(actor) ? storageStatus(actor) : Promise.resolve(null),
+    isAdmin(actor) ? storageStatus(actor) : Promise.resolve(null),
   ]);
   return (
     <Shell actor={actor} unread={notes.unread} companies={context.companies} companyId={context.companyId}>

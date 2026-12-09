@@ -43,9 +43,11 @@ describe("branches", () => {
     expect(db.branch.update.mock.calls[1][0].data.archivedAt).toBeNull();
   });
 
-  it("hides a company's branches from a handler without access", async () => {
-    db.companyAccess.findUnique.mockResolvedValue(null);
-    await expect(listBranches(actor("HANDLER"), "c1")).rejects.toMatchObject({ status: 404 });
+  it("lets a handler list any company's branches without a grant", async () => {
+    db.company.findUnique.mockResolvedValue({ id: "c1", key: "ACME", name: "Acme", archivedAt: null });
+    db.branch.findMany.mockResolvedValue([]);
+    await expect(listBranches(actor("HANDLER"), "c1")).resolves.toEqual([]);
+    expect(db.companyAccess.findUnique).not.toHaveBeenCalled();
   });
 
   it("only allows a branch of the issue's own company", async () => {

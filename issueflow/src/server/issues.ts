@@ -196,8 +196,8 @@ export async function updateIssue(actor: Actor, issueId: string, body: unknown) 
   const changingStatus = Boolean(input.status && input.status !== current.status);
   const changingPriority = Boolean(input.priority && input.priority !== current.priority);
   const archiving = input.archived != null && Boolean(current.archivedAt) !== input.archived;
-  if (editingFields && !canEditIssue(actor, current)) throw new AppError(403, "FORBIDDEN", "You do not have permission to edit this issue");
-  if ((changingStatus || changingPriority) && !canChangeStatus(actor, current)) {
+  if (editingFields && !canEditIssue(actor)) throw new AppError(403, "FORBIDDEN", "You do not have permission to edit this issue");
+  if ((changingStatus || changingPriority) && !canChangeStatus(actor)) {
     throw new AppError(403, "FORBIDDEN", "Only an administrator or the current assignee can change status or priority");
   }
   if (archiving) assertCan(actor, "issue.archive");

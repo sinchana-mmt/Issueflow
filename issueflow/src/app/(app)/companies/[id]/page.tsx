@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { BranchPanel, CompanyAccessPanel, CompanyEditor, RevokeShare, ShareForm, ShareRecipients } from "@/components/manage";
+import { BranchPanel, CompanyEditor, RevokeShare, ShareForm, ShareRecipients } from "@/components/manage";
 import { SHARE_LABEL, STATUS_LABEL } from "@/lib/constants";
 import { can } from "@/lib/permissions";
 import { getActor } from "@/lib/session";
@@ -8,19 +8,17 @@ import { localDate, localDateTime } from "@/lib/timezone";
 import { listBranches } from "@/server/branches";
 import { getCompany } from "@/server/companies";
 import { orgTimeZone } from "@/server/settings";
-import { listCompanyAccess } from "@/server/company-access";
 
 export const metadata = { title: "Company" };
 
 export default async function CompanyPage({ params }: { params: Promise<{ id: string }> }) {
   const actor = await getActor();
   if (!actor) redirect("/login");
+  if (!can(actor, "company.manage")) redirect("/");
   const { id } = await params;
   const company = await getCompany(id, actor).catch(() => null);
   if (!company) notFound();
-  const canManageAccess = can(actor, "company.access.manage");
-  const [access, branches, timeZone] = await Promise.all([
-    canManageAccess ? listCompanyAccess(actor, id) : Promise.resolve([]),
+  const [branches, timeZone] = await Promise.all([
     listBranches(actor, id),
     orgTimeZone(),
   ]);
@@ -52,13 +50,6 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
           ))}
         </div>
       </section>
-      {canManageAccess ? (
-        <section className="space-y-2">
-          <h3 className="text-sm font-medium">Employee access</h3>
-          <p className="text-xs text-muted">Handlers and viewers see only companies granted here. Admins and super admins always see every company.</p>
-          <CompanyAccessPanel companyId={company.id} employees={access} />
-        </section>
-      ) : null}
       {can(actor, "share.manage") ? (
         <section className="space-y-3">
           <h3 className="text-sm font-medium">Share links</h3>

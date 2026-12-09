@@ -26,7 +26,7 @@ CLOSED       → OPEN, PENDING, IN_PROGRESS
 
 **List & search** — [`lib/issue-query.ts`](../src/lib/issue-query.ts) parses the URL query string into a typed filter object and builds the Prisma `where`/`orderBy`. The free-text search (`q`) matches title, description, company name/key/compId, branch code/name, reporter name, and assignee name — and separately recognizes an exact issue key (`ACME-0001`) via [`lib/keys.ts`](../src/lib/keys.ts)'s `parseIssueKey()` and matches that precisely. Filterable by company, branch (or "no branch"), status, priority, assignee (including "unassigned"), reporter, escalation target, **reported** and closed date ranges, and archived state (`active`/`archived`/`all`). Date filters cover whole days **in the organisation timezone** (`AppSetting.timezone`): with `Asia/Kolkata`, an issue reported at 01:00 IST on 5 Dec is found under 5 Dec even though it is 4 Dec in UTC. (The URL parameters keep their old names `createdFrom`/`createdTo`; `sort=createdAt` is read as `reportedAt`.) Sort always ends with the issue id, so pages are stable. Pagination is page+pageSize (max 100/page). The list shows Branch, Reported and Updated columns.
 
-**Who sees which issues** — HANDLER/VIEWER see every issue of a granted company plus any issue they are assignee, reporter or escalation target of, in the list, "My issues", the dashboard, reports and exports alike.
+**Who sees which issues** — every active employee sees every issue, in the list, "My issues" and the dashboard alike.
 
 ## Assignment & escalation
 
@@ -46,7 +46,7 @@ CLOSED       → OPEN, PENDING, IN_PROGRESS
 
 The staff comment form has a **"Share this reply with the customer"** checkbox (unchecked by default — new comments stay internal unless a staff member explicitly opts in). This is what makes two-way communication through a share link actually work: without checking it, a customer's question sits in the system with no visible reply, even if staff have answered it internally. Each comment in the staff view carries a badge: **Staff only** / **Shared with customer** / **From customer**.
 
-`@name` mentions (`findMentions()` in [`server/notifications.ts`](../src/server/notifications.ts)) match active users' **full names**, so `@Ada Lovelace` works; longer names win, so `@Ann Lee` does not also notify "Ann". A mentioned user is notified only if they could open the issue: ADMIN/SUPERADMIN, a participant of the issue, or holding `CompanyAccess` to its company. Otherwise the comment text never reaches them.
+`@name` mentions (`findMentions()` in [`server/notifications.ts`](../src/server/notifications.ts)) match active users' **full names**, so `@Ada Lovelace` works; longer names win, so `@Ann Lee` does not also notify "Ann". Every mentioned user is notified, since every employee can open every issue.
 
 Deleting a comment: your own, any role — or `comment.delete` (ADMIN+) for anyone's.
 
@@ -94,9 +94,7 @@ Pages: [`app/share/[token]/page.tsx`](../src/app/share/%5Btoken%5D/page.tsx) (th
 
 ## Per-company employee access
 
-Full detail in [`permissions.md`](permissions.md#per-company-access-companyaccess) — summarized here because it touches nearly every list/detail endpoint. A HANDLER or VIEWER sees only companies an ADMIN/SUPERADMIN has explicitly granted them (`CompanyAccess`, default-deny); ADMIN/SUPERADMIN always see every company. Enforced at the data layer — the dashboard, the issues list, exports, reports, and direct `GET` of a specific company or issue all apply the same scope, so a restricted employee hitting an inaccessible record directly by ID gets a 404, not just a hidden menu item. One override: being the assignee, reporter, or escalation target of a specific issue opens that one issue, and shows it in their lists and dashboard, even without a grant for its company (`isIssueParticipant()` and `issueCompanyScopeWhere()`), so an assignment never hands someone a ticket they can't find. No other issue of that company becomes visible.
-
-Managed from each company's page (`CompanyAccessPanel` in [`components/manage.tsx`](../src/components/manage.tsx)): a checkbox per active Handler/Viewer, `POST`/`DELETE /api/v1/companies/:id/access`. An employee's own page shows which companies they've been granted, read-only.
+No longer restricted: every active employee sees every company and issue (see [`permissions.md`](permissions.md#everyone-sees-every-issue)). The `CompanyAccess` grants still exist in the database but no longer limit anyone, and their panels were removed from the company and employee pages.
 
 ## Notifications
 

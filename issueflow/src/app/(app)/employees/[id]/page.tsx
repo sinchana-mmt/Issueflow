@@ -11,6 +11,7 @@ export const metadata = { title: "Employee" };
 export default async function EmployeePage({ params }: { params: Promise<{ id: string }> }) {
   const actor = await getActor();
   if (!actor) redirect("/login");
+  if (!can(actor, "user.manage")) redirect("/");
   const { id } = await params;
   const employee = await getEmployee(actor, id).catch(() => null);
   if (!employee) notFound();
@@ -23,23 +24,6 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
         <p className="text-sm text-muted">{employee.email} · {ROLE_LABEL[employee.role] || employee.role} · {employee.active ? "Active" : "Inactive"}</p>
       </div>
       {canEdit ? <EmployeeEditor user={employee} roles={roles} canDelete /> : null}
-      {employee.role === "HANDLER" || employee.role === "VIEWER" ? (
-        <section className="rounded-md border border-line p-3">
-          <h3 className="text-sm font-medium">Company access</h3>
-          {employee.accessibleCompanies.length === 0 ? (
-            <p className="mt-1 text-sm text-muted">No companies granted yet.</p>
-          ) : (
-            <ul className="mt-1 flex flex-wrap gap-2">
-              {employee.accessibleCompanies.map((company) => (
-                <li key={company.id}>
-                  <Link href={`/companies/${company.id}`} className="rounded-full bg-panel-2 px-2.5 py-1 text-xs text-accent-2">{company.name}</Link>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="mt-2 text-xs text-faint">Granted from each company&apos;s page.</p>
-        </section>
-      ) : null}
       <section className="rounded-md border border-line">
         <h3 className="px-3 py-2 text-sm font-medium">Open assigned issues</h3>
         {employee.assigned.length === 0 ? <p className="px-3 py-4 text-sm text-muted">No open assignments.</p> : null}

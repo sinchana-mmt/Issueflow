@@ -1,6 +1,6 @@
 # Roles & permissions
 
-Source of truth: [`src/lib/permissions.ts`](../src/lib/permissions.ts) for the role/action matrix, and [`src/server/access.ts`](../src/server/access.ts) for the per-company access layer on top of it.
+Source of truth: [`src/lib/permissions.ts`](../src/lib/permissions.ts) for the role/action matrix.
 
 ## The four roles
 
@@ -12,50 +12,20 @@ export const ROLES = ["SUPERADMIN", "ADMIN", "HANDLER", "VIEWER"] as const;
 
 | Role | Display label | In one sentence |
 |---|---|---|
-| `SUPERADMIN` | Super Admin | Everything, unconditionally — `can()` short-circuits `true` before checking any set. Only role that can read the audit log, change org settings, or grant the SUPERADMIN role itself. Always sees every company. |
-| `ADMIN` | Internal Admin | Day-to-day administration: manage companies/users, assign/archive issues, delete others' comments/attachments, export, manage share links, grant company access. Cannot touch settings, audit log, or role changes. Always sees every company. |
-| `HANDLER` | Issue Handler | The working role: create/edit issues, change status (on issues assigned to them), escalate, comment, upload. Cannot assign issues to others, archive, delete others' content, or export. **Sees only companies an admin has granted them.** |
-| `VIEWER` | Internal Viewer | Read-only. The only flat permission is `report.read`. **Sees only companies an admin has granted them.** |
+| `SUPERADMIN` | Super Admin | Everything, unconditionally — `can()` short-circuits `true` before checking any set. Only role that can read the audit log, change org settings, or grant the SUPERADMIN role itself. |
+| `ADMIN` | Internal Admin | Day-to-day administration: manage companies/users, reports, import/archive issues, delete others' comments/attachments, export, manage share links. Cannot touch settings, audit log, or role changes. |
+| `HANDLER` | Issue Handler | Read/write on issues only: create, edit any issue, change status/priority, **assign**, escalate, comment, upload. No companies, employees, reports, import, archive or export. |
+| `VIEWER` | Internal Viewer | Read-only on issues and the dashboard. No other pages. |
 
-## Per-company access (`CompanyAccess`)
+## Everyone sees every issue
 
-Roles are flat and global, but **which companies a HANDLER or VIEWER can see is not** — that is a separate, per-employee grant layer on top of the role table, enforced in [`src/server/access.ts`](../src/server/access.ts) and granted on each company's page by an ADMIN or SUPERADMIN.
+There is **no per-company restriction**: every active employee sees every company's issues, and the dashboard is the same for everyone. `hasFullCompanyAccess()` returns `true` for any active user, so `issueCompanyScopeWhere()`, `companyScopeWhere()` and `assertCompanyAccess()` in [`server/access.ts`](../src/server/access.ts) no longer narrow anything, and an `@mention` notifies anyone mentioned.
 
-```ts
-// lib/permissions.ts
-export function hasFullCompanyAccess(actor: Actor) {
-  return actor.role === "SUPERADMIN" || actor.role === "ADMIN";
-}
-```
+The `CompanyAccess` table and its `/api/v1/companies/:id/access` endpoints (SUPERADMIN only, via `company.access.manage`) still exist but no longer affect what anyone can see; the grant panels were removed from the company and employee pages.
 
-- **SUPERADMIN and ADMIN always see every company.** They are the ones who manage the grants, so restricting them could lock an admin out of a company they need to administer.
-- **HANDLER and VIEWER see only companies with an explicit `CompanyAccess` row** for their user id (migration `20261204000000_access_control`). No row, no access — default-deny, not default-allow.
-- A restricted user hitting a company or issue they can't see gets a plain **404**, never 403 — the existence of a company they have no access to is not revealed to them.
-- This is enforced at the data layer (`issueCompanyScopeWhere()`, `companyScopeWhere()`, `assertCompanyAccess()` in `server/access.ts`), not just hidden in the UI — a restricted employee calling `GET /api/v1/companies/:id` directly for a company they lack access to gets the same 404 as the page would.
+### Admin-only areas
 
-**Upgrading an existing deployment**: the migration backfills — every active HANDLER/VIEWER keeps access to every company that already existed at migration time. Nothing already running is silently locked out; access only becomes default-deny for *new* companies and *new* employees created after the migration. See [`data-model.md`](data-model.md#migration-history).
-
-### The issue-participant bypass
-
-One deliberate exception: being the **assignee, reporter, or escalation target** of a specific issue grants that one issue even without a `CompanyAccess` row for its company.
-
-```ts
-// server/access.ts
-export function isIssueParticipant(actor, issue) {
-  return issue.assigneeId === actor.id || issue.reporterId === actor.id || issue.escalatedToId === actor.id;
-}
-```
-
-Why: an admin assigning someone to an issue in a company they haven't been granted would otherwise hand them a ticket they can never open — a broken, confusing state. The same rule is part of `issueCompanyScopeWhere()`, so the issue also appears in their issue list, "My issues", dashboard counts and lists, reports and exports. The bypass is narrow: it covers **only the issues they take part in**, never another issue of that company, and not the company page itself. Granting the company is still a separate, explicit step.
-
-The same rule protects attachments and mentions: downloading `GET /api/v1/attachments/:id` needs participation or company access (else 404), and an `@mention` notifies someone only if they are ADMIN/SUPERADMIN, a participant, or hold `CompanyAccess` for the issue's company.
-
-### Managing grants
-
-On each company's page (`/companies/:id`), visible to anyone with `company.access.manage`:
-- A list of every active HANDLER/VIEWER employee with a checkbox — checking it grants access, unchecking revokes it. `POST /api/v1/companies/:id/access` / `DELETE /api/v1/companies/:id/access/:userId`.
-- Each grant/revoke writes an `AdminAudit` row (`company.access.grant` / `company.access.revoke`).
-- The reverse view — which companies one employee can see — is shown read-only on that employee's own page.
+The sidebar hides Customer Companies (`company.manage`), Employees (`user.manage`) and Reports (`report.read`) from HANDLER and VIEWER, and the pages redirect to the dashboard. The matching APIs are gated too: `GET /api/v1/users`, `GET /api/v1/users/:id` (`user.manage`), `GET /api/v1/companies/:id` (`company.manage`) and `GET /api/v1/reports` (`report.read`). `GET /api/v1/people` (names for the assignee picker) and `GET /api/v1/companies` (names for the company picker) stay open to all employees. Administration (`/settings`) stays visible to everyone for their own profile and password.
 
 ## The full action matrix
 
@@ -73,18 +43,18 @@ return viewer.has(action);
 
 | Action | VIEWER | HANDLER | ADMIN | SUPERADMIN | Used where |
 |---|:---:|:---:|:---:|:---:|---|
-| `report.read` | ✅ | ✅ | ✅ | ✅ | Dashboard, Reports page |
-| `issue.create` | — | ✅ | ✅ | ✅ | `createIssue()` in `server/issues.ts` — also requires company access |
-| `issue.import` | — | — | ✅ | ✅ | `importIssues()` in `server/import.ts` — Excel bulk import, also requires company access |
-| `issue.update` | — | ✅ | ✅ | ✅ | Editing title/description/due date — gated again at the record level, see below |
+| `report.read` | — | — | ✅ | ✅ | Reports page and `GET /api/v1/reports` (the dashboard is open to all) |
+| `issue.create` | — | ✅ | ✅ | ✅ | `createIssue()` in `server/issues.ts` |
+| `issue.import` | — | — | ✅ | ✅ | `importIssues()` in `server/import.ts` — Excel bulk import |
+| `issue.update` | — | ✅ | ✅ | ✅ | Editing title/description/due date on any issue |
 | `issue.escalate` | — | ✅ | ✅ | ✅ | `escalateIssue()` in `server/assignments.ts` |
-| `issue.status` | — | ✅ | ✅ | ✅ | Changing status/priority — gated again at the record level, see below |
+| `issue.status` | — | ✅ | ✅ | ✅ | Changing status/priority on any issue |
 | `comment.create` | — | ✅ | ✅ | ✅ | `addComment()` in `server/comments.ts` |
 | `attachment.upload` | — | ✅ | ✅ | ✅ | `saveAttachment()` in `server/attachments.ts` |
 | `company.manage` | — | — | ✅ | ✅ | Create/edit/archive/delete companies, and their branches |
-| `company.access.manage` | — | — | ✅ | ✅ | Grant/revoke a HANDLER's or VIEWER's access to a company |
+| `company.access.manage` | — | — | — | ✅ | Legacy company grants (no longer restrict anything) |
 | `user.manage` | — | — | ✅ | ✅ | Create/edit/delete employee accounts |
-| `issue.assign` | — | — | ✅ | ✅ | `assignIssue()` — reassigning to someone else |
+| `issue.assign` | — | ✅ | ✅ | ✅ | `assignIssue()` — assigning or reassigning |
 | `issue.archive` | — | — | ✅ | ✅ | Archive/restore an issue, and the hard-delete action |
 | `comment.delete` | — | — | ✅ | ✅ | Delete **anyone's** comment (your own comment can always be deleted by you regardless of role — see below) |
 | `attachment.delete` | — | — | ✅ | ✅ | Delete **anyone's** attachment (same own-content exception) |
@@ -93,26 +63,13 @@ return viewer.has(action);
 | `user.role` | — | — | — | ✅ | Grant the `ADMIN` role to someone (see constraints below) |
 | `settings.update` | — | — | — | ✅ | Organization name + timezone |
 
-Not an `Action`, but admin-only the same way: `GET /api/v1/system/storage` (free disk space) and the low-disk banner are shown to ADMIN and SUPERADMIN (`hasFullCompanyAccess()`).
 | `audit.read` | — | — | — | ✅ | `/audit` page and `GET /api/v1/audit` |
 
-## Record-level rules (a second check on top of the table above)
+Not an `Action`, but admin-only the same way: `GET /api/v1/system/storage` (free disk space) and the low-disk banner are shown to ADMIN and SUPERADMIN (`isAdmin()`).
 
-### `canEditIssue(actor, issue)`
-```ts
-if (!can(actor, "issue.update")) return false;
-if (actor.role === "SUPERADMIN" || actor.role === "ADMIN") return true;
-return issue.assigneeId === actor.id || issue.reporterId === actor.id;
-```
-A HANDLER can edit (title/description/due date/branch/reported date) only an issue they are **assigned to or reported**, not any issue in the system, even though `issue.update` is in their flat capability set — and, per the access layer above, only if they can see the issue's company at all (or are a participant on it).
+## Issue edit and status rules
 
-### `canChangeStatus(actor, issue)`
-```ts
-if (!can(actor, "issue.status")) return false;
-if (actor.role === "SUPERADMIN" || actor.role === "ADMIN") return true;
-return issue.assigneeId === actor.id;
-```
-Same idea for status/priority changes, but narrower: **only the current assignee** (not the reporter) may change status as a HANDLER.
+`canEditIssue(actor)` and `canChangeStatus(actor)` are just `can(actor, "issue.update")` and `can(actor, "issue.status")`: a HANDLER may edit and move **any** issue, not only ones they are assigned to or reported.
 
 ## Content-ownership exceptions (not in `can()` at all)
 

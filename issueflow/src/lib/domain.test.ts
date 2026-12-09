@@ -11,10 +11,15 @@ function actor(role: Actor["role"], active = true): Actor {
 describe("permissions", () => {
   it("keeps administration and exports with admins", () => {
     expect(can(actor("VIEWER"), "issue.create")).toBe(false);
-    expect(can(actor("VIEWER"), "report.read")).toBe(true);
+    expect(can(actor("VIEWER"), "issue.update")).toBe(false);
+    expect(can(actor("VIEWER"), "report.read")).toBe(false);
     expect(can(actor("HANDLER"), "issue.create")).toBe(true);
-    expect(can(actor("HANDLER"), "issue.assign")).toBe(false);
+    expect(can(actor("HANDLER"), "issue.assign")).toBe(true);
+    expect(can(actor("HANDLER"), "report.read")).toBe(false);
+    expect(can(actor("HANDLER"), "company.manage")).toBe(false);
+    expect(can(actor("HANDLER"), "user.manage")).toBe(false);
     expect(can(actor("HANDLER"), "export")).toBe(false);
+    expect(can(actor("ADMIN"), "report.read")).toBe(true);
     expect(can(actor("ADMIN"), "company.manage")).toBe(true);
     expect(can(actor("ADMIN"), "user.role")).toBe(false);
     expect(can(actor("ADMIN"), "settings.update")).toBe(false);

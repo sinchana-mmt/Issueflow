@@ -26,10 +26,10 @@ const attachment = (issue: Partial<{ assigneeId: string | null; reporterId: stri
 beforeEach(() => vi.resetAllMocks());
 
 describe("readAttachmentForActor", () => {
-  it("returns 404 to a handler with no access to the company", async () => {
+  it("lets any employee download, with no company grant needed", async () => {
     db.attachment.findUnique.mockResolvedValue(attachment());
-    db.companyAccess.findUnique.mockResolvedValue(null);
-    await expect(readAttachmentForActor(actor("HANDLER"), "att1")).rejects.toMatchObject({ status: 404 });
+    await expect(readAttachmentForActor(actor("VIEWER"), "att1")).resolves.toMatchObject({ file: { id: "att1" } });
+    expect(db.companyAccess.findUnique).not.toHaveBeenCalled();
   });
 
   it("lets a handler with a company grant download", async () => {

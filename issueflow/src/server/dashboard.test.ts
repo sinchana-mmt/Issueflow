@@ -28,11 +28,11 @@ beforeEach(() => {
 });
 
 describe("getDashboard", () => {
-  it("shows a handler the issues assigned to them even without a company grant", async () => {
+  it("shows a handler the same unscoped dashboard as everyone else", async () => {
     db.issue.findMany.mockImplementation(async ({ where }) => (JSON.stringify(where).includes('"assigneeId":"handler"') ? [issueRow({ assigneeId: "handler", companyId: "c9" })] : []));
     const data = await getDashboard(handler);
     const scope = db.issue.count.mock.calls[0][0].where.AND[1];
-    expect(scope.OR).toContainEqual({ assigneeId: "handler" });
+    expect(scope).toEqual({});
     expect(data.counts.total).toBe(1);
     expect(data.assigned).toHaveLength(1);
     // The company of a participant-only issue still gets its real name.

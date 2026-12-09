@@ -11,6 +11,7 @@ export const metadata = { title: "Employees" };
 export default async function EmployeesPage() {
   const actor = await getActor();
   if (!actor) redirect("/login");
+  if (!can(actor, "user.manage")) redirect("/");
   const users = await listUsers();
   const roles: Role[] = actor.role === "SUPERADMIN" ? [...ROLES] : ["HANDLER", "VIEWER"];
   return (

@@ -30,16 +30,16 @@ type Route = {
 
 const routes: Route[] = [
   { method: "GET", pattern: "dashboard", handle: (actor, request) => getDashboard(actor, companyParam(request), branchParam(request)) },
-  { method: "GET", pattern: "users", handle: () => listUsers() },
+  { method: "GET", pattern: "users", handle: (actor) => { assertCan(actor, "user.manage"); return listUsers(); } },
   { method: "GET", pattern: "people", handle: () => listPeople() },
-  { method: "GET", pattern: "users/:id", handle: (actor, _request, params) => getEmployee(actor, params.id) },
+  { method: "GET", pattern: "users/:id", handle: (actor, _request, params) => { assertCan(actor, "user.manage"); return getEmployee(actor, params.id); } },
   { method: "POST", pattern: "users", handle: (actor, request) => readJson(request).then((body) => createUser(actor, body)) },
   { method: "PATCH", pattern: "users/:id", handle: (actor, request, params) => readJson(request).then((body) => updateUser(actor, params.id, body)) },
   { method: "DELETE", pattern: "users/:id", handle: (actor, _request, params) => deleteUser(actor, params.id) },
   { method: "POST", pattern: "users/me/password", handle: (actor, request) => readJson(request).then((body) => changeOwnPassword(actor, body)) },
   { method: "GET", pattern: "companies", handle: (actor, request) => listCompanies(new URL(request.url).searchParams.get("q") || "", actor) },
   { method: "POST", pattern: "companies", handle: (actor, request) => readJson(request).then((body) => createCompany(actor, body)) },
-  { method: "GET", pattern: "companies/:id", handle: (actor, _request, params) => getCompany(params.id, actor) },
+  { method: "GET", pattern: "companies/:id", handle: (actor, _request, params) => { assertCan(actor, "company.manage"); return getCompany(params.id, actor); } },
   { method: "PATCH", pattern: "companies/:id", handle: (actor, request, params) => readJson(request).then((body) => updateCompany(actor, params.id, body)) },
   { method: "DELETE", pattern: "companies/:id", handle: (actor, _request, params) => deleteCompany(actor, params.id) },
   { method: "POST", pattern: "companies/:id/share-links", handle: (actor, request, params) => readJson(request).then((body) => createShareLink(actor, params.id, body)) },
@@ -97,6 +97,7 @@ const routes: Route[] = [
   { method: "GET", pattern: "system/storage", handle: (actor) => storageStatus(actor) },
   { method: "PATCH", pattern: "settings", handle: (actor, request) => readJson(request).then((body) => updateSettings(actor, body)) },
   { method: "GET", pattern: "reports", handle: async (actor, request) => {
+    assertCan(actor, "report.read");
     const { reportSummary } = await import("@/server/reports");
     return reportSummary(actor, companyParam(request), branchParam(request));
   } },
