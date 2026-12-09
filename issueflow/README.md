@@ -27,7 +27,7 @@ Staff (role: SUPERADMIN / ADMIN / HANDLER / VIEWER) log into a shared internal a
 copy .env.example .env
 ```
 
-Edit `.env` and set: `POSTGRES_PASSWORD` (and the same value inside `DATABASE_URL`), `BETTER_AUTH_SECRET` (32+ random characters), `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME`, and `BETTER_AUTH_URL`.
+Edit `.env` and set: `POSTGRES_PASSWORD` (and the same value inside `DATABASE_URL`), `BETTER_AUTH_SECRET` (generate a unique value with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` and replace the example placeholder), `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME`, and `BETTER_AUTH_URL`.
 
 > **`BETTER_AUTH_URL` must be exactly the address you type in the browser, port included: `http://<server>:3001` (or the reverse proxy's public `https://` address).** If it does not match, sign-in fails. The app is published on host port **3001** (container port 3000); the port is set only in `docker-compose.yml`, never in the code. `BETTER_AUTH_SECRET` must be 32+ random characters: the app and worker refuse to start in production with a short, placeholder or build-time secret.
 

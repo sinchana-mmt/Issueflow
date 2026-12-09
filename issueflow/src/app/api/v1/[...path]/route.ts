@@ -32,7 +32,7 @@ const routes: Route[] = [
   { method: "GET", pattern: "dashboard", handle: (actor, request) => getDashboard(actor, companyParam(request), branchParam(request)) },
   { method: "GET", pattern: "users", handle: () => listUsers() },
   { method: "GET", pattern: "people", handle: () => listPeople() },
-  { method: "GET", pattern: "users/:id", handle: (_actor, _request, params) => getEmployee(params.id) },
+  { method: "GET", pattern: "users/:id", handle: (actor, _request, params) => getEmployee(actor, params.id) },
   { method: "POST", pattern: "users", handle: (actor, request) => readJson(request).then((body) => createUser(actor, body)) },
   { method: "PATCH", pattern: "users/:id", handle: (actor, request, params) => readJson(request).then((body) => updateUser(actor, params.id, body)) },
   { method: "DELETE", pattern: "users/:id", handle: (actor, _request, params) => deleteUser(actor, params.id) },

@@ -7,7 +7,7 @@ import { can, type Actor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { passwordChangeSchema, userCreateSchema, userPatchSchema, parseBody } from "@/lib/validators";
-import { assertCan, audit } from "@/server/access";
+import { assertCan, audit, issueCompanyScopeWhere } from "@/server/access";
 import { formatIssueKey } from "@/lib/keys";
 
 const publicUser = {
@@ -36,19 +36,25 @@ export async function listUsers() {
   return users.map(serializeUser);
 }
 
-export async function getEmployee(userId: string) {
+/**
+ * One employee's profile. The open-issue list is limited to issues the caller
+ * may open (same scope as issue lists), and the company-grant list is shown
+ * only to the employee themselves or to someone who manages company access.
+ */
+export async function getEmployee(actor: Actor, userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: publicUser });
   if (!user) throw new AppError(404, "NOT_FOUND", "Employee not found");
   const issues = await prisma.issue.findMany({
-    where: { assigneeId: userId, archivedAt: null, status: { not: "CLOSED" } },
+    where: { AND: [{ assigneeId: userId, archivedAt: null, status: { not: "CLOSED" } }, issueCompanyScopeWhere(actor)] },
     include: { company: { select: { key: true } } },
     orderBy: { updatedAt: "desc" },
     take: 30,
   });
   // Admin/Superadmin always see every company (see hasFullCompanyAccess), so
   // this list is only meaningful — and only shown — for Handler/Viewer.
+  const mayViewGrants = actor.id === user.id || can(actor, "company.access.manage");
   const grants =
-    user.role === "HANDLER" || user.role === "VIEWER"
+    mayViewGrants && (user.role === "HANDLER" || user.role === "VIEWER")
       ? await prisma.companyAccess.findMany({
           where: { userId },
           include: { company: { select: { id: true, name: true, key: true } } },

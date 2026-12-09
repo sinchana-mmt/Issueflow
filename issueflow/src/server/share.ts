@@ -72,7 +72,9 @@ export async function resolveShareLink(token: string) {
     where: { tokenHash: hashShareToken(token) },
     include: { company: true, recipients: { select: { email: true } } },
   });
-  if (!link || link.revokedAt || (link.expiresAt && link.expiresAt.getTime() < Date.now())) {
+  // An archived company's links stop working (without being revoked, so
+  // un-archiving the company restores them).
+  if (!link || link.revokedAt || link.company.archivedAt || (link.expiresAt && link.expiresAt.getTime() < Date.now())) {
     throw forbidden("This link is no longer valid");
   }
   return link;

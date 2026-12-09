@@ -121,6 +121,15 @@ describe("share access gate", () => {
     db.issue.findMany.mockResolvedValue([]);
     await expect(shareIssueList(TOKEN)).resolves.toBeDefined();
   });
+
+  it("refuses a link whose company is archived, and works again once it is restored", async () => {
+    const l = link();
+    db.issue.findMany.mockResolvedValue([]);
+    db.shareLink.findUnique.mockResolvedValue({ ...l, company: { ...l.company, archivedAt: new Date() } });
+    await expect(shareIssueList(TOKEN)).rejects.toMatchObject({ status: 403 });
+    db.shareLink.findUnique.mockResolvedValue({ ...l, company: { ...l.company, archivedAt: null } });
+    await expect(shareIssueList(TOKEN)).resolves.toBeDefined();
+  });
 });
 
 describe("shareIssue", () => {

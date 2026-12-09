@@ -12,7 +12,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
   const actor = await getActor();
   if (!actor) redirect("/login");
   const { id } = await params;
-  const employee = await getEmployee(id).catch(() => null);
+  const employee = await getEmployee(actor, id).catch(() => null);
   if (!employee) notFound();
   const roles: Role[] = actor.role === "SUPERADMIN" ? [...ROLES] : ["HANDLER", "VIEWER"];
   const canEdit = actor.id !== employee.id && can(actor, "user.manage") && (actor.role === "SUPERADMIN" || (employee.role !== "SUPERADMIN" && employee.role !== "ADMIN"));
